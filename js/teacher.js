@@ -11,7 +11,7 @@
  *
  * 교사 인정 방식(시즌트리와 같음): hosts/{내 uid} 에 비밀번호를 쓰면 규칙이 secret/pin 과 비교한다.
  */
-import { DEFAULT_OBJS } from './world.js?v=1224h';
+import { DEFAULT_OBJS } from './world.js?v=1224i';
 import { infoOf } from './parts.js';
 
 const T = { classes: {}, c: '', meta: null, roster: {}, vil: {}, vart: {}, offs: [] };

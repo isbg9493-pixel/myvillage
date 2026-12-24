@@ -20,7 +20,7 @@ import { makeChar, poseChar } from './chara.js';
 export const LOT = 16;      // 땅 한 칸 한 변
 export const PITCH = 21;    // 칸과 칸 사이(길 포함)
 export const ROOM = 5;      // 방 절반 크기(방은 10×10)
-const TREE_W = 6, TREE_H = 13;   // 광장 큰 트리(기본 트리의 가로 6배·세로 13배 ≈ 높이 48)
+const TREE_W = 9.5, TREE_H = 13;   // 광장 큰 트리(기본 트리의 가로 9.5배·세로 13배 ≈ 높이 48, 밑동 지름 약 23 — 원뿔 각을 넉넉하게)
 
 /** 처음 들어온 학생 땅에 놓아 주는 기본 물건 */
 export const DEFAULT_OBJS = {
@@ -129,7 +129,7 @@ export function createWorld(host, opt) {
   function hAt(x, z) {
     const D = Math.hypot(x, z);
     let sw = 0, sh = 0, flat = null;
-    const dp = Math.max(0, D - 13); if (dp < 0.01) return 0; sw += 1 / (dp * dp * dp);
+    const dp = Math.max(0, D - 14); if (dp < 0.01) return 0; sw += 1 / (dp * dp * dp);
     for (let i = 0; i < S.order.length; i++) {
       const L = S.lots[S.order[i]]; if (!L) continue;
       const p = toLocal(L, x, z), d = Math.hypot(Math.max(0, Math.abs(p.x) - LOT / 2), Math.max(0, Math.abs(p.z) - LOT / 2));
@@ -194,7 +194,7 @@ export function createWorld(host, opt) {
     {
       const cx = 0, cz = 0;
       const t = buildPart({ t: 'tree' }, ctxOf('')); t.position.set(cx, 0, cz); t.scale.set(TREE_W, TREE_H, TREE_W); base.add(t);   // 🗼 마을 어디서나 보이는 큰 트리
-      [[-4, 3, 0], [4, 3.5, 1], [0, 5, 3], [-3, -4, 4], [3.5, -3.5, 2]].forEach((p) => { const gf = buildPart({ t: 'gift', c: p[2] }, ctxOf('')); gf.position.set(cx + p[0] * 2.2, 0, cz + p[1] * 2.2); gf.scale.setScalar(2); base.add(gf); });
+      [[-4, 3, 0], [4, 3.5, 1], [0, 5, 3], [-3, -4, 4], [3.5, -3.5, 2]].forEach((p) => { const gf = buildPart({ t: 'gift', c: p[2] }, ctxOf('')); gf.position.set(cx + p[0] * 2.6, 0, cz + p[1] * 2.6); gf.scale.setScalar(2); base.add(gf); });
       const lb = label(title || '크리스마스 마을', true); lb.position.set(cx, TREE_H * 3.75 + 5, cz); base.add(lb);
     }
     if (S.mode === 'tv') tvCam();
@@ -452,7 +452,7 @@ export function createWorld(host, opt) {
     if (S.mode === 'edit') focusLot();
     else if (L) {                                   // 그 집 문 앞에, 집을 등지고 선다
       const h = houseOf(L);
-      if (h) { const fx = Math.sin(rad(h.r)), fz = Math.cos(rad(h.r)), d = 3.1 * (h.s || 1) + 1.2, q = toWorld(L, h.x + fx * d, h.z + fz * d), wa = rad(h.r) + L.rot; Object.assign(S.walk, { x: q.x, z: q.z, yaw: wa + Math.PI, pitch: 0, face: wa }); }
+      if (h) { const fx = Math.sin(rad(h.r)), fz = Math.cos(rad(h.r)), d = 3.1 * (h.s || 1) + 1.2, q = toWorld(L, h.x + fx * d, h.z + fz * d), wa = rad(h.r) + L.rot; Object.assign(S.walk, { x: q.x, z: q.z, yaw: wa, pitch: 0, face: wa }); S.where = undefined; }   // 카메라는 집 바깥쪽에서 집을 보고(집 안에 박히지 않게), 캐릭터는 문을 나서는 방향. where 를 비워 '어디에 있는지' 표시를 다시 알린다
       else if (!silent) api.teleport(no);
     }
   }

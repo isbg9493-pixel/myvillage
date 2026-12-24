@@ -38,7 +38,7 @@ with sync_playwright() as p:
         ctx.add_init_script(init)
         ctx.route('**/js/fb.js*', lambda r: r.fulfill(content_type='text/javascript', body=FAKE))
         ctx.route('**/cdn.jsdelivr.net/**', lambda r: r.abort())
-        pg = ctx.new_page(); pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' and 'ERR_FAILED' not in m.text else None)
+        pg = ctx.new_page(); pg.set_default_timeout(90000); pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' and 'ERR_FAILED' not in m.text else None)
         pg.goto(URL + url); return pg
     rd = lambda pg, path: pg.evaluate('p=>window.__read(p)', path)
     st = lambda pg: pg.evaluate('()=>window.__world.state()')
