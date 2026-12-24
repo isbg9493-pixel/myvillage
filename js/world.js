@@ -230,7 +230,7 @@ export function createWorld(host, opt) {
     } else { g.position.set(o.x, 0, o.z); g.rotation.y = rad(o.r); }
     g.scale.setScalar(o.s || 1);
   }
-  const isFixed = (o) => o.t === 'wallp' || o.t === 'floorp' || o.t === '_t' || o.t === '_p';   // 벽지·바닥·선생님 도장은 놓는 물건이 아니다
+  const isFixed = (o) => o.t === 'wallp' || o.t === 'floorp' || o.t === '_t' || o.t === '_p' || o.t === '_g' || o.t === '_x';   // 벽지·바닥·선생님 도장은 놓는 물건이 아니다
   function makeMesh(no, id, o) {
     const g = buildPart(o, ctxOf(no)); g.userData.oid = id; applyT(g, o);
     if (o.t === 'tree') hangOnTree(g, no);
@@ -264,7 +264,24 @@ export function createWorld(host, opt) {
       const o = L.objs[id]; if (!o || o.sp === 'i' || isFixed(o)) return;
       const m = makeMesh(no, id, o); L.meshes[id] = m; L.g.add(m);
     });
+    buildGifts(no);
     if (S.inRoom && S.roomNo === no) rebuildRoom();
+  }
+  /* ───────── 🎁 친구가 놓고 간 선물·편지 ─────────
+     선물 = { id, from(준 사람 번호), name, o: { k:'gift'|'art'|'letter', x, z, r, c?, a?(준 사람의 그림), sp?('i' 집 안), m?(한마디) } }
+     그 땅 주인의 물건이 아니라서 고르거나 옮길 수 없다(따로 관리). 그림은 준 사람 것(ctxOf(from))으로 그린다. */
+  function giftMesh(g) {
+    const o = g.o, part = o.k === 'art' && o.a ? { t: 'art', a: o.a } : o.k === 'letter' ? { t: 'letter' } : { t: 'gift', c: o.c, a: o.a };
+    const m = buildPart(part, ctxOf(g.from)); m.position.set(o.x, 0, o.z); m.rotation.y = rad(o.r);
+    const tag = label((o.k === 'letter' ? '💌 ' : '🎁 ') + g.name); tag.scale.set(2.3, 0.58, 1); tag.position.y = part.t === 'art' ? 2.65 : 1.65; m.add(tag);
+    m.traverse((n) => { n.raycast = () => {}; });   // 누르기 판정에서 뺀다
+    return m;
+  }
+  function dropGift(m) { m.traverse((n) => { if (n.isSprite && n.material.map && !n.material.userData.shared) { n.material.map.dispose(); n.material.dispose(); } }); disposePart(m); }
+  function buildGifts(no) {
+    const L = S.lots[no]; if (!L) return;
+    (L.gm || []).forEach((m) => { L.g.remove(m); dropGift(m); }); L.gm = [];
+    (L.gifts || []).forEach((g) => { if (g.o.sp === 'i') return; const m = giftMesh(g); L.gm.push(m); L.g.add(m); });
   }
   function setLot(no, objs) {
     const L = S.lots[no]; if (!L) return;
@@ -289,6 +306,8 @@ export function createWorld(host, opt) {
       const o = L.objs[id]; if (!o || o.sp !== 'i' || isFixed(o)) return;
       const m = makeMesh(no, id, o); S.room.meshes[id] = m; roomG.add(m);
     });
+    (S.room.gm || []).forEach((m) => { roomG.remove(m); dropGift(m); }); S.room.gm = [];
+    (L.gifts || []).forEach((g) => { if (g.o.sp !== 'i') return; const m = giftMesh(g); S.room.gm.push(m); roomG.add(m); });
   }
   const meshOf = (id) => (S.inRoom ? S.room.meshes[id] : (S.lots[S.me] ? S.lots[S.me].meshes[id] : null));
   function remesh(id) {
@@ -406,6 +425,17 @@ export function createWorld(host, opt) {
       const q = toWorld(L, 0, LOT / 2 + 3.5); Object.assign(S.walk, { x: q.x, z: q.z, yaw: L.rot, pitch: -0.05, face: L.rot + Math.PI });
     },
     setMove(x, y) { S.move.x = x; S.move.y = y; },
+    /** 🎁 그 땅에 놓인 선물 목록을 바꾼다 */
+    setGifts(no, list) { const L = S.lots[no]; if (!L) return; L.gifts = list || []; buildGifts(no); if (S.inRoom && S.roomNo === no) rebuildRoom(); },
+    /** 지금 서 있는 곳: { no(누구네), x, z(그 땅·방 기준, 내 캐릭터 한 걸음 앞), r(나를 보는 방향 도), room } — 걷는 중이 아니거나 길 위면 null */
+    here() {
+      if (S.mode !== 'walk') return null;
+      const W = S.walk, fx = Math.sin(W.face) * 1.3, fz = Math.cos(W.face) * 1.3;
+      if (S.inRoom) return { no: S.roomNo, room: true, x: clamp(W.x + fx, -ROOM + 0.7, ROOM - 0.7), z: clamp(W.z + fz, -ROOM + 0.7, ROOM - 0.7), r: Math.round((W.face * 180 / Math.PI + 180) % 360) };
+      const L = S.where ? S.lots[S.where] : null; if (!L || W.alt > 1) return null;
+      const p = toLocal(L, W.x + fx, W.z + fz), m = LOT / 2 - 0.7;
+      return { no: S.where, room: false, x: clamp(p.x, -m, m), z: clamp(p.z, -m, m), r: Math.round(((W.face - L.rot) * 180 / Math.PI + 180 + 720) % 360) };
+    },
     /** 👫 친구 캐릭터: 친구가 보낸 자리 p = { x, z, r(보는 쪽 도), s(높이), a(들어가 있는 집 번호) } | null(떠남) */
     setPeer(no, p, name) {
       let P = S.peers[no];

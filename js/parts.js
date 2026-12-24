@@ -262,6 +262,14 @@ const B = {
     put(g, G.cone, mat('#ffe9a8', 1), 0, 1.9, 0, 0.8, 0.6, 0.8);
     return g;
   },
+  /** 💌 편지 봉투(친구가 놓고 간 편지) */
+  letter() {
+    const g = new THREE.Group();
+    const env = put(g, G.box, mat('#ffffff'), 0, 0.5, 0, 1.0, 0.66, 0.08); env.rotation.x = -0.25;
+    const flap = put(g, G.cone4, mat('#f3d9dc'), 0, 0.66, 0.06, 0.9, 0.3, 0.06); flap.rotation.x = Math.PI - 0.25;
+    put(g, G.sph, mat('#d64545', 1), 0, 0.5, 0.1, 0.2, 0.2, 0.1);
+    return g;
+  },
   /**
    * ✏️ 내 그림 '두께 주기': 같은 그림을 얇게 16장 겹쳐 쿠키처럼 두툼하게 만든다.
    * 앞·뒤 장은 원래 색, 사이 장은 조금 어둡게 → 옆에서 보면 두께가 보인다.

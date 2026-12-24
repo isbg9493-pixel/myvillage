@@ -11,7 +11,7 @@
  *
  * 교사 인정 방식(시즌트리와 같음): hosts/{내 uid} 에 비밀번호를 쓰면 규칙이 secret/pin 과 비교한다.
  */
-import { DEFAULT_OBJS } from './world.js?v=1224n';
+import { DEFAULT_OBJS } from './world.js?v=1224p';
 import { infoOf } from './parts.js';
 
 const T = { classes: {}, c: '', meta: null, roster: {}, vil: {}, vart: {}, xart: {}, artState: {}, offs: [] };
@@ -94,7 +94,14 @@ function draw() {
   $('qr').onclick = showQR;
   if ($('back')) $('back').onclick = () => { T.picked = true; home(); };
   main().querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => delArt(b.dataset.no, b.dataset.del); });
+  main().querySelectorAll('[data-gdel]').forEach((b) => { b.onclick = async () => { if (!(await ask('이 선물·편지를 지울까요?', '지우기', true))) return; FB.remove(P() + 'vil/' + b.dataset.from + '/objs/' + b.dataset.gdel).then(() => toast('지웠어요.'), () => toast('지우지 못했어요.')); }; });
   main().querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetLot(b.dataset.reset); });
+}
+/** 그 학생이 받은 선물·편지(준 사람 자리에 적혀 있다) */
+function giftsTo(no) {
+  const out = [];
+  nos().forEach((from) => { const objs = (T.vil[from] && T.vil[from].objs) || {}; Object.keys(objs).forEach((id) => { const o = objs[id]; if (o && o.t === '_g' && o.to === no) out.push({ id, from, o }); }); });
+  return out;
 }
 function card(no) {
   const objs = T.vil[no] && T.vil[no].objs, arts = T.vart[no] || {}, ids = real(objs);
@@ -107,6 +114,7 @@ function card(no) {
     (T.artState[no] === 'load' ? '<p class="muted">그림을 불러오는 중…</p>' : T.artState[no] === 'err' ? '<p class="err">그림을 불러오지 못했어요. 새로 고침 해 주세요.</p>' : '') +
     (aids.length ? '<div class="tarts">' + aids.map((id) => '<div class="chip art"><img alt="' + esc(T.roster[no].n) + ' 그림" src="' + arts[id].img + '"><button class="x" data-no="' + no + '" data-del="' + id + '" aria-label="그림 지우기">✕</button></div>').join('') + '</div>' : '') +
     ((T.xart[no] || []).length ? '<p class="muted xs">🎄 트리 앱에서 가져온 그림 ' + T.xart[no].length + '장 (여기서는 못 지워요)</p><div class="tarts">' + T.xart[no].map((src) => '<div class="chip art sm"><img alt="트리 그림" src="' + src + '"></div>').join('') + '</div>' : '') +
+    (giftsTo(no).length ? '<p class="muted xs">🎁 받은 선물·편지 ' + giftsTo(no).length + '개</p><ul class="tgifts">' + giftsTo(no).map((g) => '<li>' + (g.o.k === 'letter' ? '💌' : '🎁') + ' <b>' + esc(T.roster[g.from].n) + '</b>' + (g.o.m ? ': ' + esc(g.o.m) : '') + ' <button class="x2" data-gdel="' + g.id + '" data-from="' + g.from + '" aria-label="지우기">✕</button></li>').join('') + '</ul>' : '') +
     (objs ? '<button class="btn sm ghost" data-reset="' + no + '">🧹 처음으로 되돌리기</button>' : '') + '</article>';
 }
 

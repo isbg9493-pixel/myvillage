@@ -160,3 +160,17 @@ body.teacher{padding:16px}
 .tvtitle.small{font-size:clamp(16px,1.4vw,26px);padding:8px 20px}
 
 .chip.cutsw{border-style:dashed;color:var(--sub)}.chip.cutsw.on{border-color:var(--acc);color:var(--acc)}
+
+/* 선물·편지 */
+.seg.full{display:flex;width:100%;margin:10px 0}.seg.full button{flex:1;padding:6px 4px}
+.textin{display:block;width:100%;margin:10px 0 4px;padding:13px 14px;font-size:17px;font-family:inherit;border:1.5px solid var(--line);border-radius:14px;background:#f6f8fb;color:var(--ink);-webkit-user-select:text;user-select:text}
+.textin:focus{outline:3px solid rgba(31,111,74,.35);border-color:var(--acc)}
+.hint{font-size:13px;color:var(--sub);margin:4px 0}
+.artbtn.on{border-color:var(--acc);box-shadow:0 0 0 3px rgba(31,111,74,.35)}
+.giftlist{display:flex;flex-direction:column;gap:8px;margin:12px 0;max-height:50vh;overflow:auto}
+.giftrow{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1.5px solid var(--line);border-radius:14px;background:#f6f8fb}
+.gico{font-size:26px}.gbody{flex:1;min-width:0}.gbody small{color:var(--sub)}.gbody p{margin:2px 0 0;word-break:break-all}
+#gifts{white-space:nowrap}
+.tgifts{list-style:none;margin:4px 0 8px;padding:0;font-size:14px}.tgifts li{padding:3px 0;word-break:break-all}
+.x2{border:0;background:#eef1f5;border-radius:50%;width:28px;height:28px;cursor:pointer;color:var(--warn);font-size:12px}
+@media (max-width:640px){#gifts{padding:6px 8px}}

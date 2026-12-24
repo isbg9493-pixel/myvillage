@@ -9,14 +9,14 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224n';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224p';
 import { CATALOG, COLORS, infoOf } from './parts.js';
-import { prepareArt } from './art.js?v=1224n';
+import { prepareArt } from './art.js?v=1224p';
 
 const MAX_OBJ = 80, MAX_ART = 12;
 const qs = (k) => new URLSearchParams(location.search).get(k);
 const TV = qs('tv') === '1';
-const S = { c: '', meta: null, roster: {}, claim: {}, me: '', world: null, art: {}, xart: {}, artAt: {}, lotJson: {}, peerJson: {}, tab: 'obj', seeded: false, offs: [] };
+const S = { c: '', meta: null, roster: {}, claim: {}, me: '', world: null, art: {}, xart: {}, artAt: {}, lotJson: {}, peerJson: {}, giftJson: {}, myGifts: [], v: {}, giftInit: false, tab: 'obj', seeded: false, offs: [] };
 let FB = null;
 const app = () => $('app'), hud = () => $('hud');
 const P = () => 'classes/' + S.c + '/';
@@ -137,7 +137,7 @@ async function enter() {
   const W = S.world = createWorld($('stage'), {
     getArt, onChange: saveObj, onSelect: renderSel,
     getOrns: (no) => Object.keys(S.xart).sort().map((k) => S.xart[k]).filter((r) => r.no === no && r.t === 'orn'),
-    onNear: () => renderWalk(), onWhere: (no) => { const el = $('where'); if (el) el.textContent = no ? '📍 ' + S.roster[no].n + '의 마을' : '📍 마을 길'; }
+    onNear: () => renderWalk(), onWhere: (no) => { const el = $('where'); if (el) el.textContent = no ? '📍 ' + S.roster[no].n + '의 마을' : '📍 마을 길'; renderWalk(); }
   });
   window.__world = W;
   const names = {}; nos().forEach((no) => { names[no] = S.roster[no].n; });
@@ -154,7 +154,7 @@ async function enter() {
 }
 
 function onVillage(v) {
-  v = v || {};
+  v = v || {}; S.v = v; syncGifts(v);
   nos().forEach((no) => {
     const objs = (v[no] && v[no].objs) || null;
     if (no === S.me) {                       // 내 땅은 처음 한 번만 받는다(그 뒤에는 이 기기가 원본)
@@ -242,12 +242,13 @@ function renderHud() {
   hud().innerHTML =
     '<header class="top glass"><div class="ttl">🏘️ <b>' + esc(S.roster[S.me].n) + '</b>의 마을</div>' +
     '<div class="seg" role="tablist"><button id="mEdit" class="' + (edit ? 'on' : '') + (S.locked ? ' locked' : '') + '">' + (S.locked ? '🔒' : '🛠') + ' 꾸미기</button><button id="mWalk" class="' + (edit ? '' : 'on') + '">🚶 놀러 가기</button></div>' +
+    '<button class="btn sm ghost" id="gifts" aria-label="받은 선물">🎁 <span id="giftn">' + S.myGifts.length + '</span></button>' +
     '<button class="btn sm ghost" id="more" aria-label="더 보기">⋯</button></header>' +
     (edit ? '<div id="selbar" class="selbar glass hidden"></div><div id="tray" class="tray glass"></div>'
       : '<div id="where" class="where glass">📍 마을 길</div><div id="joy" class="joy" aria-label="움직이기"><i></i></div><div id="lift" class="lift hidden"><button id="liftU" aria-label="위로">▲</button><button id="liftD" aria-label="아래로">▼</button></div><div id="walkbtns" class="walkbtns"></div>');
   $('mEdit').onclick = () => { if (S.locked) return toast('🔒 지금은 구경하는 시간이에요.'); W.setMode('edit'); renderHud(); };
   $('mWalk').onclick = () => { W.setMode('walk'); renderHud(); toast('왼쪽 동그라미로 걷고, 화면을 끌어서 둘러봐요.', 4000); };
-  $('more').onclick = moreMenu;
+  $('more').onclick = moreMenu; $('gifts').onclick = giftsModal;
   if (edit) { renderTray(); renderSel(null); } else { joystick(); liftButtons(); renderWalk(); }
 }
 
@@ -374,6 +375,71 @@ async function delArt(id) {
   delete S.art[S.me][id]; S.world.removeArt(id); renderTray();
 }
 
+/* ── 🎁 친구 마을에 선물·편지 놓기 ──
+   규칙을 바꾸지 않으려고 '준 사람'의 물건 자리에 적는다: vil/{내 번호}/objs/g… = { t:'_g', x, z, r, to(받는 번호), k, c?, a?, sp?, m?, at }
+   받는 사람이 치우면 자기 자리에 vil/{받는 번호}/objs/x{선물 id} = { t:'_x', x:0, z:0, a:선물 id } (안 보이게 하는 표시).
+   ⚠️ vil 은 로그인한 누구나 읽을 수 있다 → 한마디(m)는 비밀이 아니다. 화면에서는 받는 사람·선생님에게만 보여 준다. */
+const MAX_GIVE = 3;          // 한 친구에게 놓을 수 있는 개수
+const BAD = ['바보', '멍청', '죽어', '꺼져', '씨발', '시발', '병신', '새끼', '존나', '미친', '닥쳐', '찐따', '못생'];
+function syncGifts(v) {
+  const by = {}, hid = {};
+  nos().forEach((no) => {
+    const objs = (v[no] && v[no].objs) || {};
+    Object.keys(objs).forEach((id) => {
+      const o = objs[id]; if (!o) return;
+      if (o.t === '_g' && o.to && S.roster[o.to] && o.to !== no) (by[o.to] = by[o.to] || []).push({ id, from: no, name: S.roster[no].n, o });
+      if (o.t === '_x' && o.a) (hid[no] = hid[no] || {})[o.a] = 1;
+    });
+  });
+  nos().forEach((to) => {
+    const list = (by[to] || []).filter((g) => !(hid[to] && hid[to][g.id])).sort((a, b) => (a.o.at || 0) - (b.o.at || 0));
+    const j = JSON.stringify(list); if (j === (S.giftJson[to] || '[]')) return; S.giftJson[to] = j;
+    Promise.all(list.map((g) => ensureArt(g.from, { x: g.o }))).then(() => S.world.setGifts(to, list));
+    if (to === S.me) {
+      if (S.giftInit && list.length > S.myGifts.length) { const g = list[list.length - 1]; toast((g.o.k === 'letter' ? '💌 ' : '🎁 ') + g.name + '(이)가 내 마을에 ' + (g.o.k === 'letter' ? '편지를' : '선물을') + ' 놓고 갔어요!', 5000); }
+      S.myGifts = list; const n = $('giftn'); if (n) n.textContent = list.length;
+    }
+  });
+  S.giftInit = true;
+}
+/** 지금 선물을 놓을 수 있나: 놀러 가기 중, 친구 땅(또는 친구 집 안)에 서 있을 때 */
+function canGive() { if (TV || !S.me || !S.world) return false; const h = S.world.here(); return !!(h && h.no && h.no !== S.me); }
+function givenTo(no) { const objs = (S.v[S.me] && S.v[S.me].objs) || {}; return Object.keys(objs).filter((id) => objs[id] && objs[id].t === '_g' && objs[id].to === no); }
+function giveModal() {
+  const h = S.world.here(); if (!h || h.no === S.me) return;
+  const name = S.roster[h.no].n, arts = myArts(), ids = Object.keys(arts);
+  if (givenTo(h.no).length >= MAX_GIVE) return toast(name + '에게는 ' + MAX_GIVE + '개까지 놓을 수 있어요. 다른 친구에게도 놓아 보세요!', 4000);
+  let kind = 'gift', art = '';
+  modal('<h3>🎁 ' + esc(name) + '에게 놓고 가기</h3><p class="muted">지금 서 있는 자리에 놓여요.</p>' +
+    '<div class="seg full" id="gk"><button data-k="gift" class="on">🎁 선물 상자</button><button data-k="art">✏️ 내 그림</button><button data-k="letter">💌 편지</button></div>' +
+    '<div id="gart" class="artgrid hidden">' + (ids.length ? ids.map((id) => '<button class="artbtn" data-a="' + id + '"><img alt="내 그림" src="' + arts[id].img + '"></button>').join('') : '<p class="muted">아직 내 그림이 없어요.</p>') + '</div>' +
+    '<input id="gmsg" class="textin" maxlength="40" placeholder="한마디 (40자까지) — 고운 말로 써요" autocomplete="off">' +
+    '<p class="hint">선생님도 볼 수 있어요. 비밀 이야기는 쓰지 않아요.</p><p class="err hidden" id="gerr"></p>' +
+    '<div class="row end"><button class="btn ghost" data-close>취소</button><button class="btn main" id="gok">놓고 가기</button></div>');
+  const err = (m) => { const e = $('gerr'); e.textContent = m; e.classList.remove('hidden'); };
+  document.querySelectorAll('#gk button').forEach((b) => { b.onclick = () => { kind = b.dataset.k; document.querySelectorAll('#gk button').forEach((x) => x.classList.toggle('on', x === b)); $('gart').classList.toggle('hidden', kind !== 'art'); }; });
+  document.querySelectorAll('#gart .artbtn').forEach((b) => { b.onclick = () => { art = b.dataset.a; document.querySelectorAll('#gart .artbtn').forEach((x) => x.classList.toggle('on', x === b)); }; });
+  $('gok').onclick = () => {
+    const m = $('gmsg').value.trim().slice(0, 40);
+    if (kind === 'art' && !art) return err('놓을 그림을 골라 주세요.');
+    if (kind === 'letter' && !m) return err('편지에는 한마디를 써 주세요.');
+    const bw = BAD.find((w) => m.indexOf(w) >= 0); if (bw) return err('"' + bw + '" 같은 말은 친구 기분을 상하게 할 수 있어요. 고운 말로 바꿔 주세요.');
+    const o = { t: '_g', x: Math.round(h.x * 100) / 100, z: Math.round(h.z * 100) / 100, r: h.r, to: h.no, k: kind, at: FB.now() };
+    if (h.room) o.sp = 'i'; if (kind === 'art') o.a = art; if (kind === 'gift') o.c = Math.floor(Math.random() * 6); if (m) o.m = m;
+    $('gok').disabled = true;
+    FB.set(P() + 'vil/' + S.me + '/objs/g' + newId(), o).then(() => { closeModal(); toast(name + '에게 놓고 왔어요! ' + (kind === 'letter' ? '💌' : '🎁')); }, () => { $('gok').disabled = false; err('놓지 못했어요. 인터넷을 확인해 주세요.'); });
+  };
+}
+/** 받은 선물 보기(내 마을 주인만) — 한마디를 읽고, 싫으면 치운다 */
+function giftsModal() {
+  const list = S.myGifts.slice().reverse();
+  modal('<h3>🎁 받은 선물·편지 ' + list.length + '개</h3>' +
+    (list.length ? '<div class="giftlist">' + list.map((g) => '<div class="giftrow"><span class="gico">' + (g.o.k === 'letter' ? '💌' : g.o.k === 'art' ? '✏️' : '🎁') + '</span><div class="gbody"><b>' + esc(g.name) + '</b> <small>' + (g.o.sp === 'i' ? '집 안에' : '마당에') + '</small>' + (g.o.m ? '<p>' + esc(g.o.m) + '</p>' : '') + '</div><button class="btn sm ghost" data-hide="' + g.id + '">치우기</button></div>').join('') + '</div>'
+      : '<p class="muted">아직 받은 선물이 없어요. 친구 마을에 놀러 가서 먼저 선물을 놓아 보세요!</p>') +
+    '<div class="row end"><button class="btn main" data-close>닫기</button></div>');
+  document.querySelectorAll('[data-hide]').forEach((b) => { b.onclick = () => { FB.set(P() + 'vil/' + S.me + '/objs/x' + b.dataset.hide, { t: '_x', x: 0, z: 0, a: b.dataset.hide }).then(() => { b.closest('.giftrow').remove(); }, () => toast('치우지 못했어요.')); }; });
+}
+
 /* ── 놀러 가기(1인칭) ── */
 function renderWalk() {
   const W = S.world, el = $('walkbtns'); if (!el) return;
@@ -381,6 +447,7 @@ function renderWalk() {
   el.innerHTML =
     (room ? '<button class="btn main big" id="wOut">🚪 밖으로 나가기</button>'
       : (near ? '<button class="btn main big" id="wIn">🚪 ' + esc(near.name) + '네 집 들어가기</button>' : '')) +
+    (canGive() ? '<button class="btn main big" id="wGift">🎁 선물·편지 놓기</button>' : '') +
     '<div class="row">' + (room ? '' : '<button class="btn glassbtn' + (W.flying() ? ' on' : '') + '" id="wFly">' + (W.flying() ? '🚶 내려오기' : '🕊️ 하늘 날기') + '</button>') +
     '<button class="btn glassbtn" id="wView">🎥 ' + (W.first() ? '내 모습 보기' : '내 눈으로 보기') + '</button></div>' +
     '<div class="row"><button class="btn glassbtn" id="wFriends">🏘️ ' + (S.me ? '친구 마을 가기' : '마을 골라 가기') + '</button>' + (S.me ? '<button class="btn glassbtn" id="wHome">🏡 내 마을로</button>' : '') + '</div>';
@@ -389,6 +456,7 @@ function renderWalk() {
   $('wView').onclick = () => { W.setFirst(!W.first()); renderWalk(); };
   if ($('wIn')) $('wIn').onclick = () => { W.enterNear(); renderWalk(); const w = $('where'); if (w) w.textContent = '🏠 ' + S.roster[W.roomNo()].n + '네 집 안'; };
   if ($('wOut')) $('wOut').onclick = () => { W.exitRoom(); renderWalk(); };
+  if ($('wGift')) $('wGift').onclick = giveModal;
   if ($('wHome')) $('wHome').onclick = () => { W.teleport(S.me); renderWalk(); };
   $('wFriends').onclick = () => {
     modal('<h3>🏘️ 누구네 마을에 갈까요?</h3><div class="names">' + nos().map((no) => '<button class="nm" data-no="' + no + '"><small>' + Number(no) + '</small>' + esc(S.roster[no].n) + '</button>').join('') + '</div><div class="row end"><button class="btn ghost" data-close>닫기</button></div>');
