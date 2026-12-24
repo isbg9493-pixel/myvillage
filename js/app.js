@@ -9,14 +9,14 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224g';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224h';
 import { CATALOG, COLORS, infoOf } from './parts.js';
-import { prepareArt } from './art.js?v=1224g';
+import { prepareArt } from './art.js?v=1224h';
 
 const MAX_OBJ = 80, MAX_ART = 12;
 const qs = (k) => new URLSearchParams(location.search).get(k);
 const TV = qs('tv') === '1';
-const S = { c: '', meta: null, roster: {}, claim: {}, me: '', world: null, art: {}, xart: {}, artAt: {}, lotJson: {}, tab: 'obj', seeded: false, offs: [] };
+const S = { c: '', meta: null, roster: {}, claim: {}, me: '', world: null, art: {}, xart: {}, artAt: {}, lotJson: {}, peerJson: {}, tab: 'obj', seeded: false, offs: [] };
 let FB = null;
 const app = () => $('app'), hud = () => $('hud');
 const P = () => 'classes/' + S.c + '/';
@@ -148,6 +148,7 @@ async function enter() {
   if (TV) { W.setMode('tv'); hud().innerHTML = '<div class="tvtitle glass">🏘️ ' + esc(S.meta.name || '') + ' 크리스마스 마을</div>'; return; }
   S.locked = S.meta.vlock === true;
   W.setMode(S.locked ? 'walk' : 'edit'); renderHud();
+  startPresence();
   S.offs.push(FB.on(P() + 'meta', onMeta));
   if (!store('vg_tip')) { toast('물건을 눌러 고르고, 끌어서 옮겨요. 빈 곳을 끌면 마을이 돌아가요.', 6000); store('vg_tip', 1); }
 }
@@ -164,7 +165,10 @@ function onVillage(v) {
       else S.world.setLot(no, objs);
       return;
     }
-    const j = JSON.stringify(objs);
+    // 👫 친구 캐릭터 자리(objs/_p)는 물건이 아니다 → 따로 넘기고, 땅을 다시 그릴지 비교할 때는 뺀다(안 그러면 친구가 걸을 때마다 땅을 다시 그림)
+    const pp = (objs && objs._p) || null;
+    if (JSON.stringify(pp) !== S.peerJson[no]) { S.peerJson[no] = JSON.stringify(pp); S.world.setPeer(no, pp, S.roster[no].n); }
+    const j = JSON.stringify(objs, (k, v) => (k === '_p' ? undefined : v));
     if (S.lotJson[no] === j) return; S.lotJson[no] = j;
     ensureArt(no, objs).then(() => S.world.setLot(no, objs));
   });
@@ -191,6 +195,25 @@ function needRules() {
   const d = document.createElement('div'); d.id = 'rules'; d.className = 'rulesband';
   d.innerHTML = '저장이 막혀 있어요. <b>선생님</b>: 보안 규칙을 한 번 붙여 넣어 주세요. <a class="btn sm" href="rules.html" target="_blank" rel="noopener">방법 보기</a>';
   document.body.appendChild(d);
+}
+
+/**
+ * 👫 내 자리 알리기: 놀러 가기 중일 때만 0.3초마다, 움직였을 때만 vil/{내 번호}/objs/_p 에 쓴다.
+ * (물건 자리와 같은 곳에 실어 보내서 보안 규칙을 바꾸지 않아도 된다. 물건처럼 t·x·z 를 갖춘 표시)
+ * 꾸미기로 돌아가거나 화면을 닫으면 지운다.
+ */
+function startPresence() {
+  const path = P() + 'vil/' + S.me + '/objs/_p'; let last = '', on = false;
+  try { if (FB.onDisc) FB.onDisc(path).remove(); } catch (e) {}
+  const off = () => { if (on) { on = false; last = ''; FB.remove(path).catch(() => {}); } };
+  setInterval(() => {
+    const W = S.world; if (!W || W.mode() !== 'walk' || document.hidden) return off();
+    const w = W.state().walk, p = { t: '_p', x: Math.round(w.x * 10) / 10, z: Math.round(w.z * 10) / 10, r: Math.round((w.face * 180 / Math.PI) % 360), s: Math.round(w.alt * 10) / 10 };
+    if (W.inRoom()) p.a = W.roomNo();
+    const j = JSON.stringify(p); if (j === last) return; last = j; on = true;
+    FB.set(path, p).catch(() => {});
+  }, 300);
+  window.addEventListener('pagehide', off);
 }
 
 /* 저장: 끌어 옮길 때마다 쓰지 않고, 물건마다 0.3초 모아서 한 번 */

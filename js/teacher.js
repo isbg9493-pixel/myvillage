@@ -11,7 +11,7 @@
  *
  * 교사 인정 방식(시즌트리와 같음): hosts/{내 uid} 에 비밀번호를 쓰면 규칙이 secret/pin 과 비교한다.
  */
-import { DEFAULT_OBJS } from './world.js?v=1224g';
+import { DEFAULT_OBJS } from './world.js?v=1224h';
 import { infoOf } from './parts.js';
 
 const T = { classes: {}, c: '', meta: null, roster: {}, vil: {}, vart: {}, offs: [] };
@@ -56,7 +56,7 @@ async function openClass(c) {
 }
 
 const nos = () => Object.keys(T.roster).filter((n) => /^\d{2}$/.test(n) && n !== '00').sort();
-const real = (objs) => Object.keys(objs || {}).filter((id) => { const t = objs[id] && objs[id].t; return t && t !== '_t' && t !== 'wallp' && t !== 'floorp'; });
+const real = (objs) => Object.keys(objs || {}).filter((id) => { const t = objs[id] && objs[id].t; return t && t[0] !== '_' && t !== 'wallp' && t !== 'floorp'; });
 
 let drawT = 0;
 function render() { clearTimeout(drawT); drawT = setTimeout(draw, 80); }   // 여러 자료가 한꺼번에 와도 한 번만 그린다

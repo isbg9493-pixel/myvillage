@@ -91,6 +91,13 @@ with sync_playwright() as p:
     if near:
         pg.click('#wIn'); pg.wait_for_timeout(500); ok('친구 집 안', st(pg)['inRoom'] and st(pg)['roomNo'] == near['no']); pg.screenshot(path=SH + '/7_friend_room.png')
         pg.click('#wOut'); pg.wait_for_timeout(400); ok('밖으로', not st(pg)['inRoom'])
+    print('⑤-1 친구 캐릭터가 실시간으로 보임')
+    me = st(pg)['walk']; ok('내 자리를 보냄(_p)', (rd(pg, 'classes/1234/vil/01/objs/_p') or {}).get('t') == '_p')
+    n_before = pg.evaluate('()=>window.__world.count()')
+    pg.evaluate('([x,z])=>window.FB.set("classes/1234/vil/03/objs/_p",{t:"_p",x:x+2,z:z+2,r:90,s:0})', [me['x'], me['z']]); pg.wait_for_timeout(500)
+    pg.evaluate('([x,z])=>window.FB.set("classes/1234/vil/03/objs/_p",{t:"_p",x:x+3,z:z-3,r:0,s:0})', [me['x'], me['z']]); pg.wait_for_timeout(600)
+    ok('친구 캐릭터 1명', pg.evaluate('()=>window.__world.peerCount()') == 1); pg.screenshot(path=SH + '/5a_peer.png')
+    pg.evaluate('()=>window.FB.remove("classes/1234/vil/03/objs/_p")'); pg.wait_for_timeout(400); ok('친구가 떠나면 사라짐', pg.evaluate('()=>window.__world.peerCount()') == 0)
     print('⑤-2 3인칭 캐릭터·하늘 날기')
     pg.click('#wHome'); pg.wait_for_timeout(300); pg.screenshot(path=SH + '/5b_third.png')
     pg.click('#wFly'); ok('날기 켜면 ▲▼ 가 보임', pg.is_visible('#liftU')); pg.keyboard.down('KeyW'); pg.keyboard.down('Space'); pg.wait_for_timeout(1500); pg.keyboard.up('Space'); pg.wait_for_timeout(600)
@@ -98,6 +105,7 @@ with sync_playwright() as p:
     pg.click('#wView'); pg.wait_for_timeout(300); ok('내 눈으로 보기(1인칭)', st(pg)['walk']['fp']); pg.click('#wView')
     pg.click('#wFly'); pg.wait_for_timeout(2500); ok('내려오기 (높이 %.2f)' % st(pg)['walk']['alt'], st(pg)['walk']['alt'] < 0.3)
     pg.click('#mEdit'); pg.wait_for_timeout(300); ok('다시 꾸미기', st(pg)['mode'] == 'edit')
+    pg.wait_for_timeout(500); ok('꾸미기로 오면 내 자리 표시를 지움', rd(pg, 'classes/1234/vil/01/objs/_p') is None)
     print('   그리기 횟수(꾸미기 화면):', st(pg)['calls'])
 
     print('⑥ TV·휴대폰')

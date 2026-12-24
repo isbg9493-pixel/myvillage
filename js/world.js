@@ -61,7 +61,7 @@ export function createWorld(host, opt) {
     sel: null, room: { meshes: {}, shell: null },
     orbit: { yaw: 0, pitch: 0.95, dist: 26, tx: 0, ty: 0, tz: 0 },
     walk: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0, alt: 0, talt: 0, gy: 0, fly: false, fp: false, face: Math.PI }, lift: 0, chara: null,
-    orns: [], plaza: null, R0: 60, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
+    orns: [], plaza: null, R0: 60, peers: {}, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
   };
 
   /* ───────── 그림 무늬 ───────── */
@@ -229,7 +229,7 @@ export function createWorld(host, opt) {
     } else { g.position.set(o.x, 0, o.z); g.rotation.y = rad(o.r); }
     g.scale.setScalar(o.s || 1);
   }
-  const isFixed = (o) => o.t === 'wallp' || o.t === 'floorp' || o.t === '_t';   // 벽지·바닥·선생님 도장은 놓는 물건이 아니다
+  const isFixed = (o) => o.t === 'wallp' || o.t === 'floorp' || o.t === '_t' || o.t === '_p';   // 벽지·바닥·선생님 도장은 놓는 물건이 아니다
   function makeMesh(no, id, o) {
     const g = buildPart(o, ctxOf(no)); g.userData.oid = id; applyT(g, o);
     if (o.t === 'tree') hangOnTree(g, no);
@@ -405,6 +405,18 @@ export function createWorld(host, opt) {
       const q = toWorld(L, 0, LOT / 2 + 3.5); Object.assign(S.walk, { x: q.x, z: q.z, yaw: L.rot, pitch: -0.05, face: L.rot + Math.PI });
     },
     setMove(x, y) { S.move.x = x; S.move.y = y; },
+    /** 👫 친구 캐릭터: 친구가 보낸 자리 p = { x, z, r(보는 쪽 도), s(높이), a(들어가 있는 집 번호) } | null(떠남) */
+    setPeer(no, p, name) {
+      let P = S.peers[no];
+      if (!p) { if (P) { if (P.c) scene.remove(P.c.root); scene.remove(P.tag); P.tag.material.map.dispose(); P.tag.material.dispose(); delete S.peers[no]; } return; }
+      if (!P) {
+        P = S.peers[no] = { no, c: null, x: p.x, z: p.z, alt: p.s || 0, face: rad(p.r), tag: label(name || no) };
+        P.tag.scale.set(2.6, 0.65, 1); scene.add(P.tag);
+      }
+      P.tx = p.x; P.tz = p.z; P.talt = p.s || 0; P.tface = rad(p.r); P.room = p.a || '';
+      if (Math.hypot(P.tx - P.x, P.tz - P.z) > 25) { P.x = P.tx; P.z = P.tz; P.alt = P.talt; }   // 순간 이동(친구 마을 가기·집 드나들기)은 미끄러지지 않고 바로
+    },
+    peerCount() { return Object.keys(S.peers).length; },
     /** 🕊️ 날기 켜기/끄기 (집 안에서는 안 됨) · ▲▼ 누르는 동안 setLift(1 | -1 | 0) · 🎥 1인칭/3인칭 */
     setFly(on) { S.walk.fly = !!on && !S.inRoom; if (S.walk.fly && S.walk.talt < 12) S.walk.talt = 12; },
     flying() { return S.walk.fly; },
@@ -532,6 +544,32 @@ export function createWorld(host, opt) {
   const kd = (e) => { if (/INPUT|TEXTAREA/.test((e.target && e.target.tagName) || '')) return; S.keys[e.code] = e.type === 'keydown'; };
   window.addEventListener('keydown', kd); window.addEventListener('keyup', kd);
 
+  /* ───────── 친구 캐릭터 움직이기 ───────── */
+  const PEER_FULL = 6;   // 캐릭터 하나가 도형 50개쯤이라, 가까운 6명만 몸까지 그리고 나머지는 이름표만
+  function updatePeers(dt) {
+    const here = S.inRoom ? S.roomNo : '', t = performance.now() / 1000, list = [];
+    for (const no in S.peers) {
+      const P = S.peers[no], k = Math.min(1, dt * 7);
+      const moving = Math.hypot(P.tx - P.x, P.tz - P.z) > 0.06;
+      P.x += (P.tx - P.x) * k; P.z += (P.tz - P.z) * k; P.alt += (P.talt - P.alt) * k;
+      let d = P.tface - P.face; d = Math.atan2(Math.sin(d), Math.cos(d)); P.face += d * k;
+      P.vis = P.room === here; P.moving = moving;
+      P.y = (P.room ? 0 : hAt(P.x, P.z)) + P.alt;
+      P.d = Math.hypot(P.x - camera.position.x, P.z - camera.position.z);
+      P.tag.visible = P.vis; P.tag.position.set(P.x, P.y + 2.55, P.z);
+      if (P.vis) list.push(P); else if (P.c) P.c.root.visible = false;
+    }
+    list.sort((a, b) => a.d - b.d);
+    list.forEach((P, i) => {
+      const full = i < PEER_FULL;
+      if (full && !P.c) { P.c = makeChar(Number(P.no), Math.max(1, S.order.length)); P.c.root.scale.setScalar(1.15); scene.add(P.c.root); }
+      if (!P.c) return;
+      P.c.root.visible = full; if (!full) return;
+      P.c.root.position.set(P.x, P.y + 0.05, P.z); P.c.root.rotation.y = P.face; P.c.shadow.visible = P.alt < 0.5;
+      poseChar(P.c, P.alt > 0.6 ? (P.moving ? 'fly' : 'hover') : (P.moving ? 'run' : 'idle'), t, dt);
+    });
+  }
+
   /* ───────── 한 장면 그리기 ───────── */
   let spinT = 0;
   function step(dt) {
@@ -606,6 +644,7 @@ export function createWorld(host, opt) {
       }
       snow.position.set(cx, 0, cz); stars.position.set(cx, 0, cz); snowGeo.attributes.position.needsUpdate = true;
     }
+    updatePeers(dt);
     if (ring.visible) ring.material.opacity = 0.7 + 0.3 * Math.sin(performance.now() / 220);
     renderer.render(scene, camera);
   }
