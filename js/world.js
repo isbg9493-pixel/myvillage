@@ -60,8 +60,8 @@ export function createWorld(host, opt) {
     lots: {}, order: [], me: '', mode: 'tv', inRoom: false, roomNo: '',
     sel: null, room: { meshes: {}, shell: null },
     orbit: { yaw: 0, pitch: 0.95, dist: 26, tx: 0, ty: 0, tz: 0 },
-    walk: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0, alt: 0, talt: 0, fly: false, fp: false, face: Math.PI }, lift: 0, chara: null,
-    orns: [], plaza: null, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
+    walk: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0, alt: 0, talt: 0, gy: 0, fly: false, fp: false, face: Math.PI }, lift: 0, chara: null,
+    orns: [], plaza: null, R0: 60, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
   };
 
   /* ───────── 그림 무늬 ───────── */
@@ -117,39 +117,85 @@ export function createWorld(host, opt) {
     return sp;
   }
 
+  /* ───────── 땅 높이·좌표 바꾸기 ───────── */
+  const seeded = (seed) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  /** 마을 좌표 → 그 땅 기준 좌표(땅이 돌아가 있으므로 되돌려 계산) / 반대 */
+  const toLocal = (L, x, z) => { const dx = x - L.cx, dz = z - L.cz; return { x: dx * L.cos - dz * L.sin, z: dx * L.sin + dz * L.cos }; };
+  const toWorld = (L, x, z) => ({ x: L.cx + x * L.cos + z * L.sin, z: L.cz - x * L.sin + z * L.cos });
+  /**
+   * 땅 높이. 각 학생 땅 안은 그 땅 높이로 평평하고, 땅과 땅 사이는 가까운 땅 쪽으로 부드럽게 이어진다(거리의 세제곱에 반비례).
+   * 광장(가운데)은 0. 마을 바깥(R0 밖)은 산으로 솟는다.
+   */
+  function hAt(x, z) {
+    const D = Math.hypot(x, z);
+    let sw = 0, sh = 0, flat = null;
+    const dp = Math.max(0, D - 13); if (dp < 0.01) return 0; sw += 1 / (dp * dp * dp);
+    for (let i = 0; i < S.order.length; i++) {
+      const L = S.lots[S.order[i]]; if (!L) continue;
+      const p = toLocal(L, x, z), d = Math.hypot(Math.max(0, Math.abs(p.x) - LOT / 2), Math.max(0, Math.abs(p.z) - LOT / 2));
+      if (d < 0.01) { flat = L.y; break; }
+      const w = 1 / (d * d * d); sw += w; sh += w * L.y;
+    }
+    let h = flat != null ? flat : sh / sw;
+    if (D > S.R0) { const a = Math.atan2(x, z), u = (D - S.R0) / 28; h += Math.min(52, u * u * 26) * (0.78 + 0.22 * Math.sin(a * 5 + 1.3) + 0.1 * Math.sin(a * 11)); }
+    return h;
+  }
+
   /* ───────── 마을 배치(자동) ───────── */
   let base = null;
   function setLayout(nos, names, title) {
     if (base) { village.remove(base); base.traverse((n) => { if (n.isMesh || n.isSprite) { if (!n.geometry.userData.shared) n.geometry.dispose(); if (!n.material.userData.shared) { if (n.material.map) n.material.map.dispose(); n.material.dispose(); } } }); }
     Object.values(S.lots).forEach((L) => village.remove(L.g));
     base = new THREE.Group(); village.add(base);
-    const n = nos.length + 1, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
-    const plaza = Math.min(n - 1, Math.floor(rows / 2) * cols + Math.floor(cols / 2));   // 가운데 칸은 광장
-    const w = (cols - 1) * PITCH, d = (rows - 1) * PITCH;
-    S.extent = Math.max(w, d) / 2 + LOT; S.center = { x: 0, z: 0 };
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(w + 160, d + 160), mat('#d9e6f7'));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05; base.add(ground);
-    const old = S.lots; S.lots = {}; S.order = nos.slice();
-    let k = 0;
-    for (let i = 0; i < n; i++) {
-      const cx = (i % cols) * PITCH - w / 2, cz = Math.floor(i / cols) * PITCH - d / 2;
-      if (i === plaza) {                                   // 광장: 큰 트리 + 학급 이름
-        const t = buildPart({ t: 'tree' }, ctxOf('')); t.position.set(cx, 0, cz); t.scale.set(TREE_W, TREE_H, TREE_W); base.add(t);   // 🗼 마을 어디서나 보이는 큰 트리
-        S.plaza = { x: cx, z: cz };
-        [[-4, 3, 0], [4, 3.5, 1], [0, 5, 3], [-3, -4, 4], [3.5, -3.5, 2]].forEach((p) => { const gf = buildPart({ t: 'gift', c: p[2] }, ctxOf('')); gf.position.set(cx + p[0] * 2.2, 0, cz + p[1] * 2.2); gf.scale.setScalar(2); base.add(gf); });
-        const lb = label(title || '크리스마스 마을', true); lb.position.set(cx, TREE_H * 3.75 + 5, cz); base.add(lb);
-        continue;
+    // ── 자리 정하기: 큰 트리를 둘러싼 고리. 바깥 고리일수록 높다(분지). 번호마다 늘 같은 자리(씨앗 = 번호)
+    const N = nos.length, spots = [];
+    let k = 0, ringNo = 0, outer = 30;
+    while (k < N) {
+      const r = 30 + ringNo * 24, cap = Math.max(5, Math.floor(2 * Math.PI * r / 23)), cnt = Math.min(cap, N - k);
+      for (let j = 0; j < cnt; j++, k++) {
+        const R = seeded(Number(nos[k]) * 131 + 7);
+        const a = (j + 0.5 * (ringNo % 2)) / cnt * Math.PI * 2 + (R() - 0.5) * 0.9 / cnt, rr = r + (R() - 0.5) * 6;
+        const x = Math.sin(a) * rr, z = Math.cos(a) * rr;
+        spots.push({ x, z, y: 0.7 + ringNo * 2.2 + R() * 1.8, rot: Math.atan2(-x, -z) + (R() - 0.5) * 0.5 });   // 집 앞이 큰 트리 쪽을 보게, 조금씩 틀어서
       }
-      const no = nos[k++];
-      put(base, G.box, mat(no === S.me ? '#fff6dc' : '#f4f9ff'), cx, 0, cz, LOT, 0.08, LOT);
-      const lb = label(names[no] || no); lb.position.set(cx - LOT / 2 + 3, 2.6, cz + LOT / 2 + 0.8); base.add(lb);
-      put(base, G.cyl, mat('#7a5230'), cx - LOT / 2 + 3, 1.0, cz + LOT / 2 + 0.8, 0.14, 2.0, 0.14);
-      const L = old[no] || { objs: null, isDefault: true, meshes: {} };
-      L.cx = cx; L.cz = cz; L.name = names[no] || no;
+      outer = r; ringNo++;
+    }
+    S.extent = outer + LOT; S.R0 = S.extent + 3; S.center = { x: 0, z: 0 }; S.plaza = { x: 0, z: 0 };
+    const old = S.lots; S.lots = {}; S.order = nos.slice();
+    nos.forEach((no, i) => {
+      const P = spots[i], L = old[no] || { objs: null, isDefault: true, meshes: {} };
+      L.cx = P.x; L.cz = P.z; L.y = P.y; L.rot = P.rot; L.cos = Math.cos(P.rot); L.sin = Math.sin(P.rot); L.name = names[no] || no;
       if (!L.g) L.g = new THREE.Group();
-      L.g.position.set(cx, 0.04, cz); village.add(L.g);
+      L.g.position.set(L.cx, L.y + 0.04, L.cz); L.g.rotation.y = L.rot; village.add(L.g);
+      if (L.deco) { L.g.remove(L.deco); L.deco.traverse((n2) => { if (n2.isSprite) { n2.material.map.dispose(); n2.material.dispose(); } }); }
+      L.deco = new THREE.Group(); L.g.add(L.deco);                      // 땅 판·이름 간판(땅과 함께 돌아간다)
+      put(L.deco, G.box, mat(no === S.me ? '#fff6dc' : '#f4f9ff'), 0, -0.36, 0, LOT, 0.7, LOT);
+      const lb = label(L.name); lb.position.set(-LOT / 2 + 3, 2.6, LOT / 2 + 0.8); L.deco.add(lb);
+      put(L.deco, G.cyl, mat('#7a5230'), -LOT / 2 + 3, 1.0, LOT / 2 + 0.8, 0.14, 2.0, 0.14);
       S.lots[no] = L;
-      if (!L.objs) { L.objs = DEFAULT_OBJS; L.isDefault = true; rebuildLot(no); }
+      if (!L.objs) { L.objs = DEFAULT_OBJS; L.isDefault = true; }
+      rebuildLot(no);
+    });
+    // ── 땅: 높낮이가 있는 눈밭 + 둘레 산(분지)
+    const size = (S.R0 + 95) * 2, SEG = 120, geo = new THREE.PlaneGeometry(size, size, SEG, SEG); geo.rotateX(-Math.PI / 2);
+    const pa = geo.attributes.position;
+    for (let i = 0; i < pa.count; i++) pa.setY(i, hAt(pa.getX(i), pa.getZ(i)) - 0.05);
+    geo.computeVertexNormals();
+    base.add(new THREE.Mesh(geo, mat('#e3ecf8')));
+    // ── 둘레 산의 겨울나무(한 번에 그리는 묶음 도형)
+    const NP = 90, pines = new THREE.InstancedMesh(G.cone, mat('#2c6e49'), NP), caps = new THREE.InstancedMesh(G.cone, mat('#f4f9ff'), NP), m4 = new THREE.Matrix4(), R2 = seeded(4242);
+    for (let i = 0; i < NP; i++) {
+      const a = R2() * Math.PI * 2, d = S.R0 + 6 + R2() * 55, x = Math.sin(a) * d, z = Math.cos(a) * d, y = hAt(x, z), sc = 2.2 + R2() * 3;
+      m4.makeScale(sc * 1.1, sc * 2, sc * 1.1).setPosition(x, y + sc, z); pines.setMatrixAt(i, m4);
+      m4.makeScale(sc * 0.72, sc * 1.1, sc * 0.72).setPosition(x, y + sc * 1.75, z); caps.setMatrixAt(i, m4);
+    }
+    pines.frustumCulled = caps.frustumCulled = false; base.add(pines, caps);
+    // ── 광장: 큰 트리 + 학급 이름
+    {
+      const cx = 0, cz = 0;
+      const t = buildPart({ t: 'tree' }, ctxOf('')); t.position.set(cx, 0, cz); t.scale.set(TREE_W, TREE_H, TREE_W); base.add(t);   // 🗼 마을 어디서나 보이는 큰 트리
+      [[-4, 3, 0], [4, 3.5, 1], [0, 5, 3], [-3, -4, 4], [3.5, -3.5, 2]].forEach((p) => { const gf = buildPart({ t: 'gift', c: p[2] }, ctxOf('')); gf.position.set(cx + p[0] * 2.2, 0, cz + p[1] * 2.2); gf.scale.setScalar(2); base.add(gf); });
+      const lb = label(title || '크리스마스 마을', true); lb.position.set(cx, TREE_H * 3.75 + 5, cz); base.add(lb);
     }
     if (S.mode === 'tv') tvCam();
     hangOrns();
@@ -258,7 +304,7 @@ export function createWorld(host, opt) {
     if (!m || S.mode !== 'edit') { ring.visible = false; return; }
     const o = S.lots[S.me].objs[S.sel], p = new THREE.Vector3(); m.getWorldPosition(p);
     const big = { house: 3.2, igloo: 2.4, tree: 1.6, pine: 1.4, fence: 1.8, rug: 2.0, fireplace: 1.7, sofa: 1.6, bed: 1.6, board: 1.5, frame: 1.4, art: 1.3 }[o.t] || 1;
-    ring.position.set(p.x, o.t === 'frame' ? 0.9 : 0.12, p.z);
+    ring.position.set(p.x, p.y + 0.1, p.z);
     ring.rotation.x = o.t === 'frame' ? 0 : -Math.PI / 2; ring.rotation.y = o.t === 'frame' ? m.rotation.y : 0;
     if (o.t === 'frame') ring.position.y = 1.9;
     ring.scale.setScalar(big * (o.s || 1)); ring.visible = true;
@@ -356,7 +402,7 @@ export function createWorld(host, opt) {
     teleport(no) {
       const L = S.lots[no]; if (!L) return;
       if (S.inRoom) leaveRoom(true);
-      Object.assign(S.walk, { x: L.cx, z: L.cz + LOT / 2 + 3.5, yaw: 0, pitch: -0.05 });
+      const q = toWorld(L, 0, LOT / 2 + 3.5); Object.assign(S.walk, { x: q.x, z: q.z, yaw: L.rot, pitch: -0.05, face: L.rot + Math.PI });
     },
     setMove(x, y) { S.move.x = x; S.move.y = y; },
     /** 🕊️ 날기 켜기/끄기 (집 안에서는 안 됨) · ▲▼ 누르는 동안 setLift(1 | -1 | 0) · 🎥 1인칭/3인칭 */
@@ -383,7 +429,7 @@ export function createWorld(host, opt) {
   function tvCam() { const d = Math.max(S.extent * 1.45 + 14, 78); Object.assign(S.orbit, { tx: 0, ty: 14, tz: 0, pitch: 0.42, dist: d }); setFog(d * 1.2, d * 3.2); }
   function focusLot() {
     const L = S.lots[S.me]; if (!L) return;
-    Object.assign(S.orbit, { tx: L.cx, ty: 1, tz: L.cz, yaw: 0, pitch: 0.66, dist: 24 });
+    Object.assign(S.orbit, { tx: L.cx, ty: L.y + 1, tz: L.cz, yaw: L.rot, pitch: 0.66, dist: 24 });
   }
   function leaveRoom(silent) {
     if (!S.inRoom) return;
@@ -394,7 +440,7 @@ export function createWorld(host, opt) {
     if (S.mode === 'edit') focusLot();
     else if (L) {                                   // 그 집 문 앞에, 집을 등지고 선다
       const h = houseOf(L);
-      if (h) { const fx = Math.sin(rad(h.r)), fz = Math.cos(rad(h.r)), d = 3.1 * (h.s || 1) + 1.2; Object.assign(S.walk, { x: L.cx + h.x + fx * d, z: L.cz + h.z + fz * d, yaw: Math.atan2(-fx, -fz), pitch: 0 }); }
+      if (h) { const fx = Math.sin(rad(h.r)), fz = Math.cos(rad(h.r)), d = 3.1 * (h.s || 1) + 1.2, q = toWorld(L, h.x + fx * d, h.z + fz * d), wa = rad(h.r) + L.rot; Object.assign(S.walk, { x: q.x, z: q.z, yaw: wa + Math.PI, pitch: 0, face: wa }); }
       else if (!silent) api.teleport(no);
     }
   }
@@ -436,10 +482,10 @@ export function createWorld(host, opt) {
     setRay(e);
     if (o && o.t === 'frame') {
       if (o.r === 90) plane.set(new THREE.Vector3(1, 0, 0), ROOM); else if (o.r === 270) plane.set(new THREE.Vector3(-1, 0, 0), ROOM); else plane.set(new THREE.Vector3(0, 0, 1), ROOM);
-    } else plane.set(new THREE.Vector3(0, 1, 0), 0);
+    } else plane.set(new THREE.Vector3(0, 1, 0), S.inRoom ? 0 : -(S.lots[S.me].y + 0.04));
     if (!ray.ray.intersectPlane(plane, hitP)) return null;
     const L = S.lots[S.me];
-    return S.inRoom ? { x: hitP.x, z: hitP.z } : { x: hitP.x - L.cx, z: hitP.z - L.cz };
+    return S.inRoom ? { x: hitP.x, z: hitP.z } : toLocal(L, hitP.x, hitP.z);
   }
   const el = renderer.domElement;
   el.addEventListener('pointerdown', (e) => {
@@ -503,20 +549,21 @@ export function createWorld(host, opt) {
         let d = Math.atan2(vx, vz) - W.face; d = Math.atan2(Math.sin(d), Math.cos(d)); W.face += d * Math.min(1, dt * 12);
       }
       // 🕊️ 날기: ▲▼(Space·Shift)로 높이를 바꾼다. 날기를 끄면 땅으로 내려온다
-      if (fly) { const lift = S.lift + (S.keys.Space ? 1 : 0) - (S.keys.ShiftLeft ? 1 : 0); W.talt = clamp(W.talt + lift * 16 * dt, 2, 70); } else W.talt = 0;
+      if (fly) { const lift = S.lift + (S.keys.Space ? 1 : 0) - (S.keys.ShiftLeft ? 1 : 0); W.talt = clamp(W.talt + lift * 16 * dt, 2, 75); } else W.talt = 0;
       W.alt += (W.talt - W.alt) * Math.min(1, dt * 3.5); if (W.alt < 0.02) W.alt = 0;
       if (S.inRoom) { W.x = clamp(W.x, -ROOM + 0.5, ROOM - 0.5); W.z = clamp(W.z, -ROOM + 0.5, ROOM - 0.3); }
       else {
-        const b = S.extent + 12; W.x = clamp(W.x, -b, b); W.z = clamp(W.z, -b, b);
+        const b = S.R0 + 22, D = Math.hypot(W.x, W.z); if (D > b) { W.x *= b / D; W.z *= b / D; }   // 둘레 산 중턱까지만
         let near = null, where = null, best = 1e9;
         S.order.forEach((no) => {
           const L = S.lots[no]; if (!L) return;
-          if (Math.abs(W.x - L.cx) < LOT / 2 + 1 && Math.abs(W.z - L.cz) < LOT / 2 + 1) where = no;
+          if (Math.abs(W.x - L.cx) > LOT * 1.6 || Math.abs(W.z - L.cz) > LOT * 1.6) return;
+          const lp = toLocal(L, W.x, W.z);
+          if (Math.abs(lp.x) < LOT / 2 + 1 && Math.abs(lp.z) < LOT / 2 + 1) where = no;
           if (W.alt > 5.5) return;                    // 지붕보다 높이 날 때는 부딪히지 않는다
-          if (Math.abs(W.x - L.cx) > LOT && Math.abs(W.z - L.cz) > LOT) return;
           Object.values(L.objs).forEach((o) => {
             if (!o || o.t !== 'house' || o.sp === 'i') return;
-            const hx = L.cx + o.x, hz = L.cz + o.z, r = 2.9 * (o.s || 1), d = Math.hypot(W.x - hx, W.z - hz);
+            const hw = toWorld(L, o.x, o.z), hx = hw.x, hz = hw.z, r = 2.9 * (o.s || 1), d = Math.hypot(W.x - hx, W.z - hz);
             if (d < r) { const k = r / (d || 0.001); W.x = hx + (W.x - hx) * k; W.z = hz + (W.z - hz) * k; }   // 집을 뚫고 지나가지 않게
             if (W.alt < 1 && d < r + 2.8 && d < best) { best = d; near = { no, name: L.name }; }
           });
@@ -525,20 +572,22 @@ export function createWorld(host, opt) {
         if (where !== S.where) { S.where = where; if (opt.onWhere) opt.onWhere(where); }
       }
       if (S.inRoom && S.near) { S.near = null; }
+      const gT = S.inRoom ? 0 : hAt(W.x, W.z); W.gy += (gT - W.gy) * Math.min(1, dt * 10);   // 발밑 땅 높이
+      const Y = W.gy + W.alt;
       // 🧍 내 캐릭터(와글와글 꼬마) — 3인칭일 때만 보인다
       if (!S.chara && S.me) { S.chara = makeChar(Number(S.me), Math.max(1, S.order.length)); S.chara.root.scale.setScalar(1.15); scene.add(S.chara.root); }
       if (S.chara) {
         S.chara.root.visible = !W.fp;
-        S.chara.root.position.set(W.x, W.alt + 0.05, W.z); S.chara.root.rotation.y = W.face;
+        S.chara.root.position.set(W.x, Y + 0.05, W.z); S.chara.root.rotation.y = W.face;
         S.chara.shadow.visible = W.alt < 0.5;
         poseChar(S.chara, W.alt > 0.6 ? (moving ? 'fly' : 'hover') : (moving ? 'run' : 'idle'), performance.now() / 1000, dt);
       }
-      if (W.fp) { camera.position.set(W.x, W.alt + 1.6, W.z); camera.rotation.set(W.pitch, W.yaw, 0); }
+      if (W.fp) { camera.position.set(W.x, Y + 1.6, W.z); camera.rotation.set(W.pitch, W.yaw, 0); }
       else {                                          // 3인칭: 캐릭터 뒤 위에서 따라간다
-        const d = S.inRoom ? 3.6 : fly ? 9 : 6, el = clamp(0.3 - W.pitch, -0.15, 1.35), ce = Math.cos(el);
-        let cx = W.x + Math.sin(W.yaw) * ce * d, cy = W.alt + 1.5 + Math.sin(el) * d, cz = W.z + Math.cos(W.yaw) * ce * d;
+        const d = S.inRoom ? 3.6 : fly ? 10 : 6, el = clamp((fly ? 0.5 : 0.3) - W.pitch, -0.15, 1.35), ce = Math.cos(el);
+        let cx = W.x + Math.sin(W.yaw) * ce * d, cy = Y + 1.5 + Math.sin(el) * d, cz = W.z + Math.cos(W.yaw) * ce * d;
         if (S.inRoom) { cx = clamp(cx, -ROOM + 0.25, ROOM - 0.25); cz = clamp(cz, -ROOM + 0.25, ROOM + 2.6); cy = Math.min(cy, 3.8); }
-        camera.position.set(cx, Math.max(0.4, cy), cz); camera.lookAt(W.x, W.alt + 1.35, W.z);
+        camera.position.set(cx, Math.max((S.inRoom ? 0 : hAt(cx, cz)) + 0.5, cy), cz); camera.lookAt(W.x, Y + 1.35, W.z);
       }
     } else {
       const O = S.orbit;

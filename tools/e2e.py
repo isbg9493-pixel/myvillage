@@ -81,8 +81,8 @@ with sync_playwright() as p:
     pg.click('#space'); pg.wait_for_timeout(300); ok('마당으로', not st(pg)['inRoom'])
 
     print('⑤ 놀러 가기(1인칭)')
-    pg.click('#mWalk'); pg.wait_for_timeout(500); ok('걷기 방식', st(pg)['mode'] == 'walk'); z0 = st(pg)['walk']['z']
-    pg.keyboard.down('KeyW'); pg.wait_for_timeout(900); pg.keyboard.up('KeyW'); z1 = st(pg)['walk']['z']; ok('앞으로 걷기 (%.1f→%.1f)' % (z0, z1), z1 < z0 - 1)
+    pg.click('#mWalk'); pg.wait_for_timeout(500); ok('걷기 방식', st(pg)['mode'] == 'walk'); w0 = st(pg)['walk']
+    pg.keyboard.down('KeyW'); pg.wait_for_timeout(900); pg.keyboard.up('KeyW'); w1 = st(pg)['walk']; mv = ((w1['x'] - w0['x']) ** 2 + (w1['z'] - w0['z']) ** 2) ** .5; ok('앞으로 걷기 (%.1f 움직임, 땅 높이 %.1f)' % (mv, w1['gy']), mv > 1 and w1['gy'] > 0.3)
     pg.screenshot(path=SH + '/5_walk.png')
     pg.click('#wFriends'); pg.click('#modal .nm[data-no="02"]'); pg.wait_for_timeout(400); pg.screenshot(path=SH + '/6_friend.png')
     pg.keyboard.down('KeyW'); pg.wait_for_timeout(2600); pg.keyboard.up('KeyW'); pg.wait_for_timeout(300)
