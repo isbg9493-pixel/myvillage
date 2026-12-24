@@ -9,7 +9,7 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224r';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224s';
 import { CATALOG, COLORS, infoOf } from './parts.js';
 import { prepareArt } from './art.js?v=1224r';
 
@@ -483,9 +483,17 @@ function gameTick() {
     if (W.mode() !== 'walk') { W.setMode('walk'); }
     renderHud();
     if (ph === 'hide') toast(it ? '👹 내가 술래예요! 친구들이 숨을 때까지 기다려요.' : (g.mode === 'prop' ? '🎭 물건으로 변신했어요! 마을 물건인 척 숨어요.' : '🙈 숨어요! 집 뒤나 집 안이 좋아요.'), 5000);
-    if (ph === 'seek') toast(it ? '🔍 찾으러 가요! 가까이 가서 [찾았다!]를 눌러요.' : '👀 술래가 찾기 시작했어요!', 4000);
+    if (ph === 'seek') toast(it ? '🔍 찾으러 가요! 박수 소리가 커지는 쪽에 친구가 있어요. 가까이 가서 [찾았다!]' : (out ? '👀 술래가 찾기 시작했어요!' : '🤫 이제 움직일 수 없어요! 가만히 숨어 있어요. (둘러보기는 돼요)'), 5000);
   }
-  W.setFreeze(it && ph === 'hide'); W.setNoFly(true);
+  // 못 움직이는 때: 술래는 숨는 시간, 숨는 사람은 찾는 시간(둘러보기는 된다). 잡힌 사람은 구경하며 다닐 수 있다
+  W.setFreeze((it && ph === 'hide') || (!it && !out && ph === 'seek')); W.setNoFly(true);
+  // 👏 술래 도우미: 숨은 친구에게 가까워질수록 박수 → 환호
+  let heat = 0;
+  if (it && ph === 'seek') {
+    const ds = W.peerDists(); let d = 1e9; Object.keys(ds).forEach((no) => { if (!isIt(no) && !S.caught[no] && ds[no] < d) d = ds[no]; });
+    heat = d < 6 ? 3 : d < 13 ? 2 : d < 26 ? 1 : 0; heatSound(heat);
+  }
+  S.heat = heat;
   // 변신: 숨는 사람만. 술래·잡힌 사람은 원래 모습
   if (g.mode === 'prop' && !it && !out) { if (!S.prop) S.prop = PROPS[Math.floor(Math.random() * PROPS.length)]; W.setProp(S.prop); } else W.setProp('');
   // 술래 화면에서는 숨는 사람 이름표를 가린다
@@ -500,12 +508,33 @@ function gameUI(ph, it, out, sec, left) {
   if (!box) { box = document.createElement('div'); box.id = 'gbox'; document.body.appendChild(box); }
   const mm = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
   const html = '<div class="gbar glass">' + (ph === 'hide' ? '🙈 숨는 시간 <b>' + sec + '</b>초' : '🔍 찾는 시간 <b>' + mm + '</b> · 남은 사람 <b>' + left + '</b>') + ' · ' + (it ? '나는 👹 술래' : out ? '나는 잡힘' : '나는 숨는 사람') + '</div>' +
+    (it && ph === 'seek' && S.heat ? '<div class="ghint glass h' + S.heat + '">' + ['', '👏 근처에 누가 있어요', '👏👏 가까워요!', '🎉 바로 옆이에요!'][S.heat] + '</div>' : '') +
     (it && ph === 'hide' ? '<div class="gcover"><div><div class="big">👹</div><b>' + sec + '</b><p>친구들이 숨고 있어요…</p></div></div>' : '') +
     (it && ph === 'seek' ? '<button class="btn main big gact" id="gcatch">🔍 찾았다!</button>' : '') +
-    (!it && !out && S.game.mode === 'prop' ? '<button class="btn glassbtn big gact" id="gprop">🎭 다른 물건으로</button>' : '');
+    (!it && !out && ph === 'hide' && S.game.mode === 'prop' ? '<button class="btn glassbtn big gact" id="gprop">🎭 다른 물건으로</button>' : '');
   const key = html.replace(/<b>[^<]*<\/b>/g, '');           // 숫자만 바뀔 때는 단추를 다시 만들지 않는다(누르는 중에 사라지지 않게)
   if (box.dataset.k !== key) { box.dataset.k = key; box.innerHTML = html; if ($('gcatch')) $('gcatch').onclick = tryCatch; if ($('gprop')) $('gprop').onclick = () => { S.prop = PROPS[(PROPS.indexOf(S.prop) + 1) % PROPS.length]; S.world.setProp(S.prop); }; }
   else { const bs = box.querySelectorAll('.gbar b, .gcover b'), vals = ph === 'hide' ? [sec, sec] : [mm, left]; bs.forEach((b, i) => { b.textContent = vals[i] == null ? sec : vals[i]; }); }
+}
+/* 👏 박수·환호 소리 — 소리 파일 없이 기기에서 만들어 낸다(잡음을 짧게 끊으면 박수, 길게 부풀리면 환호).
+   아이패드는 화면을 한 번 눌러야 소리가 켜진다 → 아무 데나 누를 때 깨운다. 무음이어도 화면의 👏 글로 알 수 있다 */
+let AC = null, heatN = 0;
+function audio() { try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) { AC = null; } return AC; }
+document.addEventListener('pointerdown', () => { if (S.game) audio(); }, true);
+function noise(dur, freq, vol, swell, at) {
+  const a = audio(); if (!a || a.state !== 'running') return;
+  const n = Math.floor(a.sampleRate * dur), buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) { const t = i / n; d[i] = (Math.random() * 2 - 1) * (swell ? Math.sin(Math.PI * t) : Math.pow(1 - t, 3)); }
+  const src = a.createBufferSource(), bp = a.createBiquadFilter(), g = a.createGain();
+  src.buffer = buf; bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = swell ? 0.6 : 1.2; g.gain.value = vol;
+  src.connect(bp); bp.connect(g); g.connect(a.destination); src.start(a.currentTime + (at || 0));
+}
+function heatSound(h) {
+  heatN++; if (!h) return;
+  if (h === 1) { if (heatN % 3 === 0) noise(0.08, 1400, 0.25); return; }
+  if (h === 2) { noise(0.08, 1500, 0.45); noise(0.08, 1700, 0.4, false, 0.18); return; }
+  noise(0.07, 1500, 0.6); noise(0.07, 1800, 0.55, false, 0.12); noise(0.07, 1600, 0.55, false, 0.25);
+  if (heatN % 3 === 0) noise(1.1, 900, 0.5, true);                       // 와아아 —
 }
 let catchCool = 0;
 function tryCatch() {

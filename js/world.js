@@ -452,6 +452,16 @@ export function createWorld(host, opt) {
     setFreeze(b) { S.freeze = !!b; }, setNoFly(b) { S.noFly = !!b; if (b) S.walk.fly = false; },
     setProp(t) { S.propT = t || ''; },
     setHideTags(map) { S.hideTags = map || {}; },
+    /** 친구까지의 거리 { 번호: 거리 }. 같은 곳에 있으면 그대로, 내가 바깥이고 친구가 집 안이면 그 집까지의 거리(집으로 이끌어 준다) */
+    peerDists() {
+      const W = S.walk, here = S.inRoom ? S.roomNo : '', out = {};
+      Object.keys(S.peers).forEach((no) => {
+        const P = S.peers[no];
+        if (P.room === here) out[no] = Math.hypot(P.tx - W.x, P.tz - W.z);
+        else if (!here && P.room && S.lots[P.room]) { const L = S.lots[P.room], h = houseOf(L), q = h ? toWorld(L, h.x, h.z) : { x: L.cx, z: L.cz }; out[no] = Math.hypot(q.x - W.x, q.z - W.z) + 2; }
+      });
+      return out;
+    },
     /** 나와 같은 곳(바깥 또는 같은 집 안)에서 d 안에 있는 친구 번호들 */
     peersNear(d) {
       const W = S.walk, here = S.inRoom ? S.roomNo : '';
