@@ -177,7 +177,7 @@ body.teacher{padding:16px}
 
 /* 🙈 숨바꼭질 */
 #gbox{position:fixed;inset:0;pointer-events:none;z-index:30}#gbox>*{pointer-events:auto}
-.gbar{position:absolute;top:calc(84px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);padding:10px 20px;border-radius:999px;font-weight:700;white-space:nowrap;font-size:16px}
+.gbar{position:absolute;top:calc(138px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);padding:10px 20px;border-radius:999px;font-weight:700;white-space:nowrap;font-size:16px}
 .gbar b{font-variant-numeric:tabular-nums;color:var(--acc)}
 .gcover{position:absolute;inset:0;background:rgba(14,22,48,.97);color:#fff;display:flex;align-items:center;justify-content:center;text-align:center}
 .gcover .big{font-size:96px;line-height:1}.gcover b{font-size:84px;font-variant-numeric:tabular-nums}.gcover p{font-size:20px;opacity:.85;margin:6px 0 0}
@@ -188,4 +188,4 @@ span.nm{display:flex;align-items:center;justify-content:center}
 .chk{display:flex;align-items:center;gap:8px;margin:12px 0;font-weight:600}.chk input{width:22px;height:22px}
 .nm.sel{background:#e6f2ec;border-color:var(--acc)}
 .modal select{font:inherit;padding:8px 10px;border-radius:10px;border:1.5px solid var(--line);background:#fff;margin-left:4px}
-@media (max-width:640px){.gbar{font-size:13px;padding:8px 12px;top:calc(72px + env(safe-area-inset-top))}}
+@media (max-width:640px){.gbar{font-size:13px;padding:8px 12px;top:calc(128px + env(safe-area-inset-top))}}
