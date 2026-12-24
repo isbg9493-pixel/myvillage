@@ -124,8 +124,12 @@ with sync_playwright() as p:
     p0 = st(pg)['prop']; pg.click('#gprop'); pg.wait_for_timeout(200); ok('다른 물건으로 바꾸기', st(pg)['prop'] != p0)
     pg.click('#mEdit'); pg.wait_for_timeout(200); ok('게임 중에는 꾸미기 안 됨', st(pg)['mode'] == 'walk'); pg.screenshot(path=SH + '/5e_hide.png')
     pg.wait_for_timeout(4200); ok('찾는 시간: 숨는 사람은 못 움직임·변신 못 바꿈', st(pg)['freeze'] and pg.locator('#gprop').count() == 0)
+    ok('못 움직일 때는 들어가기·이동·선물 단추가 없음', pg.locator('#wIn, #wOut, #wFriends, #wHome, #wGift').count() == 0 and pg.is_visible('.spechint'))
+    b0 = st(pg); pg.keyboard.down('KeyW'); pg.keyboard.down('Space'); pg.wait_for_timeout(700); pg.keyboard.up('KeyW'); pg.keyboard.up('Space'); b1 = st(pg)
+    ok('자유 시점: 카메라만 움직이고 몸은 제자리', b1['spec'] and abs(b1['spec']['x'] - b0['spec']['x']) + abs(b1['spec']['z'] - b0['spec']['z']) > 2 and b1['spec']['y'] > b0['spec']['y'] + 2 and b1['walk']['x'] == b0['walk']['x'] and b1['walk']['z'] == b0['walk']['z'])
+    pg.screenshot(path=SH + '/5e2_spec.png')
     pg.evaluate('()=>window.FB.set("classes/1234/vil/03/objs/_c",{t:"_c",x:0,z:0,g:1,f:{"01":1}})'); pg.wait_for_timeout(1000)
-    ok('잡히면 원래 모습으로·다시 움직일 수 있음', st(pg)['prop'] == '' and '잡힘' in pg.inner_text('.gbar') and not st(pg)['freeze'])
+    ok('잡히면 원래 모습으로·다시 움직일 수 있음', st(pg)['prop'] == '' and '잡힘' in pg.inner_text('.gbar') and not st(pg)['freeze'] and not st(pg)['spec'] and pg.locator('#wFriends').count() == 1)
     pg.evaluate('()=>window.FB.remove("classes/1234/vil/04/objs/_p")'); pg.wait_for_timeout(300)
     me = st(pg)['walk']
     pg.evaluate('p=>window.FB.set(p,{id:2,on:true,mode:"prop",its:{"01":1},zombie:false,t0:Date.now(),hide:2,dur:60})', G); pg.wait_for_timeout(900)

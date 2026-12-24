@@ -193,3 +193,5 @@ span.nm{display:flex;align-items:center;justify-content:center}
 .ghint{position:absolute;left:0;right:0;margin:0 auto;width:fit-content;top:calc(190px + env(safe-area-inset-top));padding:10px 22px;border-radius:999px;font-weight:800;font-size:18px;white-space:nowrap}
 .ghint.h2{font-size:22px;background:rgba(255,244,214,.92)}.ghint.h3{font-size:28px;background:rgba(255,226,150,.95)}
 @media (max-width:640px){.ghint{top:calc(176px + env(safe-area-inset-top));font-size:15px}.ghint.h3{font-size:20px}}
+
+.spechint{padding:10px 16px;border-radius:14px;font-weight:600;font-size:14px;max-width:340px;text-align:center}

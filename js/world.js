@@ -61,7 +61,7 @@ export function createWorld(host, opt) {
     sel: null, room: { meshes: {}, shell: null },
     orbit: { yaw: 0, pitch: 0.95, dist: 26, tx: 0, ty: 0, tz: 0 },
     walk: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0, alt: 0, talt: 0, gy: 0, fly: false, fp: false, face: Math.PI }, lift: 0, chara: null,
-    orns: [], plaza: null, R0: 60, peers: {}, freeze: false, noFly: false, propT: '', propM: null, hideTags: {}, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
+    orns: [], plaza: null, R0: 60, peers: {}, freeze: false, noFly: false, spec: null, propT: '', propM: null, hideTags: {}, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
   };
 
   /* ───────── 그림 무늬 ───────── */
@@ -418,9 +418,9 @@ export function createWorld(host, opt) {
       if (S.mode === 'edit') { Object.assign(S.orbit, { tx: 0, ty: 1.2, tz: 0, yaw: 0, pitch: 0.62, dist: 15 }); }
       else Object.assign(S.walk, { x: 0, z: 3.6, yaw: 0, pitch: 0, alt: 0, talt: 0, fly: false, face: Math.PI });
     },
-    exitRoom() { leaveRoom(false); },
+    exitRoom() { if (!S.freeze) leaveRoom(false); },
     teleport(no) {
-      const L = S.lots[no]; if (!L) return;
+      const L = S.lots[no]; if (!L || (S.freeze && S.mode === 'walk' && S.chara)) return;   // 못 움직이는 때에는 순간 이동도 안 된다
       if (S.inRoom) leaveRoom(true);
       const q = toWorld(L, 0, LOT / 2 + 3.5); Object.assign(S.walk, { x: q.x, z: q.z, yaw: L.rot, pitch: -0.05, face: L.rot + Math.PI });
     },
@@ -449,7 +449,14 @@ export function createWorld(host, opt) {
     },
     peerCount() { return Object.keys(S.peers).length; },
     /* 🙈 숨바꼭질용 */
-    setFreeze(b) { S.freeze = !!b; }, setNoFly(b) { S.noFly = !!b; if (b) S.walk.fly = false; },
+    setFreeze(b) { S.freeze = !!b; },
+    /** 🎥 자유 시점 켜기/끄기 — 켤 때는 지금 카메라 자리에서 시작한다 */
+    setSpectate(b) {
+      if (!!b === !!S.spec) return;
+      if (!b) { S.spec = null; return; }
+      const p = camera.position; S.spec = { x: p.x, y: p.y + 1.5, z: p.z, yaw: S.walk.yaw, pitch: -0.35 };
+    },
+    spectating() { return !!S.spec; }, setNoFly(b) { S.noFly = !!b; if (b) S.walk.fly = false; },
     setProp(t) { S.propT = t || ''; },
     setHideTags(map) { S.hideTags = map || {}; },
     /** 친구까지의 거리 { 번호: 거리 }. 같은 곳에 있으면 그대로, 내가 바깥이고 친구가 집 안이면 그 집까지의 거리(집으로 이끌어 준다) */
@@ -473,7 +480,7 @@ export function createWorld(host, opt) {
     setLift(v) { S.lift = v; },
     setFirst(on) { S.walk.fp = !!on; }, first() { return S.walk.fp; },
     near() { return S.near; },
-    enterNear() { if (S.near) api.enterRoom(S.near.no); },
+    enterNear() { if (S.near && !S.freeze) api.enterRoom(S.near.no); },   // 못 움직이는 때에는 집에도 못 들어간다
     /* 시험·점검용 */
     screenOf(id) {
       const m = meshOf(id); if (!m) return null;
@@ -481,7 +488,7 @@ export function createWorld(host, opt) {
       const r = renderer.domElement.getBoundingClientRect();
       return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
     },
-    state() { return { mode: S.mode, inRoom: S.inRoom, roomNo: S.roomNo, sel: S.sel, walk: Object.assign({}, S.walk), near: S.near, prop: S.propT, freeze: S.freeze, calls: renderer.info.render.calls }; },
+    state() { return { mode: S.mode, inRoom: S.inRoom, roomNo: S.roomNo, sel: S.sel, walk: Object.assign({}, S.walk), near: S.near, prop: S.propT, freeze: S.freeze, spec: S.spec ? Object.assign({}, S.spec) : null, calls: renderer.info.render.calls }; },
     frame(dt) { step(dt == null ? 0.016 : dt); },
     dispose() { cancelAnimationFrame(raf); ro.disconnect(); renderer.dispose(); host.removeChild(renderer.domElement); }
   };
@@ -582,7 +589,7 @@ export function createWorld(host, opt) {
       o.x = Math.round(clamp(q.x + drag.dx, -m, m) * 100) / 100; o.z = Math.round(clamp(q.z + drag.dz, -m, m) * 100) / 100;
       applyT(meshOf(drag.id), o); placeRing(); return;
     }
-    if (S.mode === 'walk') { S.walk.yaw -= dx * 0.005; S.walk.pitch = clamp(S.walk.pitch - dy * 0.004, -1.2, 1.2); }
+    if (S.mode === 'walk') { const T = S.spec || S.walk; T.yaw -= dx * 0.005; T.pitch = clamp(T.pitch - dy * 0.004, -1.4, 1.2); }
     else { S.orbit.yaw -= dx * 0.006; S.orbit.pitch = clamp(S.orbit.pitch + dy * 0.005, 0.18, 1.45); S.orbit.spin = false; }
   });
   function up(e) {
@@ -636,6 +643,15 @@ export function createWorld(host, opt) {
       const W = S.walk;
       let mx = S.move.x + (S.keys.KeyD || S.keys.ArrowRight ? 1 : 0) - (S.keys.KeyA || S.keys.ArrowLeft ? 1 : 0);
       let my = S.move.y + (S.keys.KeyS || S.keys.ArrowDown ? 1 : 0) - (S.keys.KeyW || S.keys.ArrowUp ? 1 : 0);
+      // 🎥 자유 시점(숨바꼭질에서 숨은 뒤): 조이스틱·▲▼ 가 몸이 아니라 카메라를 움직인다. 몸은 제자리
+      if (S.spec) {
+        const C = S.spec, l0 = Math.hypot(mx, my); if (l0 > 1) { mx /= l0; my /= l0; }
+        const v = (S.inRoom ? 4 : 15) * dt, cfx = -Math.sin(C.yaw), cfz = -Math.cos(C.yaw);
+        C.x += (cfx * -my + -cfz * mx) * v; C.z += (cfz * -my + cfx * mx) * v;
+        C.y += (S.lift + (S.keys.Space ? 1 : 0) - (S.keys.ShiftLeft ? 1 : 0)) * (S.inRoom ? 3 : 14) * dt;
+        if (S.inRoom) { C.x = clamp(C.x, -ROOM + 0.3, ROOM - 0.3); C.z = clamp(C.z, -ROOM + 0.3, ROOM + 2.4); C.y = clamp(C.y, 0.5, 3.8); }
+        else { const b = S.R0 + 30, D = Math.hypot(C.x, C.z); if (D > b) { C.x *= b / D; C.z *= b / D; } C.y = clamp(C.y, hAt(C.x, C.z) + 1, 85); }
+      }
       if (S.freeze) { mx = 0; my = 0; }                // 🙈 숨바꼭질: 숨는 시간에 술래는 못 움직인다
       if (S.noFly) W.fly = false;
       const len = Math.hypot(mx, my); if (len > 1) { mx /= len; my /= len; }
@@ -692,7 +708,10 @@ export function createWorld(host, opt) {
         S.propM.visible = !W.fp; S.propM.position.set(W.x, Y + 0.05, W.z); S.propM.rotation.y = W.face;
         if (S.chara) S.chara.root.visible = false;
       } else if (S.propM) { scene.remove(S.propM); disposePart(S.propM); S.propM = null; }
-      if (W.fp) { camera.position.set(W.x, Y + 1.6, W.z); camera.rotation.set(W.pitch, W.yaw, 0); }
+      if (S.spec) {                                    // 자유 시점: 내 몸(또는 변신한 물건)은 보이게 두고 카메라만 따로
+        if (S.propM) S.propM.visible = true; else if (S.chara) S.chara.root.visible = true;
+        camera.position.set(S.spec.x, S.spec.y, S.spec.z); camera.rotation.set(S.spec.pitch, S.spec.yaw, 0);
+      } else if (W.fp) { camera.position.set(W.x, Y + 1.6, W.z); camera.rotation.set(W.pitch, W.yaw, 0); }
       else {                                          // 3인칭: 캐릭터 뒤 위에서 따라간다
         const d = S.inRoom ? 3.6 : fly ? 10 : 6, el = clamp((fly ? 0.5 : 0.3) - W.pitch, -0.15, 1.35), ce = Math.cos(el);
         let cx = W.x + Math.sin(W.yaw) * ce * d, cy = Y + 1.5 + Math.sin(el) * d, cz = W.z + Math.cos(W.yaw) * ce * d;

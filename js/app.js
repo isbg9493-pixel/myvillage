@@ -9,7 +9,7 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224s';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224t';
 import { CATALOG, COLORS, infoOf } from './parts.js';
 import { prepareArt } from './art.js?v=1224r';
 
@@ -483,10 +483,12 @@ function gameTick() {
     if (W.mode() !== 'walk') { W.setMode('walk'); }
     renderHud();
     if (ph === 'hide') toast(it ? '👹 내가 술래예요! 친구들이 숨을 때까지 기다려요.' : (g.mode === 'prop' ? '🎭 물건으로 변신했어요! 마을 물건인 척 숨어요.' : '🙈 숨어요! 집 뒤나 집 안이 좋아요.'), 5000);
-    if (ph === 'seek') toast(it ? '🔍 찾으러 가요! 박수 소리가 커지는 쪽에 친구가 있어요. 가까이 가서 [찾았다!]' : (out ? '👀 술래가 찾기 시작했어요!' : '🤫 이제 움직일 수 없어요! 가만히 숨어 있어요. (둘러보기는 돼요)'), 5000);
+    if (ph === 'seek') toast(it ? '🔍 찾으러 가요! 박수 소리가 커지는 쪽에 친구가 있어요. 가까이 가서 [찾았다!]' : (out ? '👀 술래가 찾기 시작했어요!' : '🤫 이제 움직일 수 없어요! 대신 자유 시점으로 술래를 구경할 수 있어요.'), 5000);
   }
   // 못 움직이는 때: 술래는 숨는 시간, 숨는 사람은 찾는 시간(둘러보기는 된다). 잡힌 사람은 구경하며 다닐 수 있다
   W.setFreeze((it && ph === 'hide') || (!it && !out && ph === 'seek')); W.setNoFly(true);
+  W.setSpectate(!it && !out && ph === 'seek');           // 숨는 사람은 찾는 시간에 자유 시점으로 구경
+  if (S.wasStuck !== stuck()) { S.wasStuck = stuck(); renderWalk(); }   // 잡히거나 단계가 바뀌면 단추를 다시
   // 👏 술래 도우미: 숨은 친구에게 가까워질수록 박수 → 환호
   let heat = 0;
   if (it && ph === 'seek') {
@@ -548,16 +550,23 @@ function tryCatch() {
 }
 function finishGame(stopped, left) {
   const W = S.world, g = S.game;
-  S.gphase = 'over'; W.setFreeze(false); W.setNoFly(false); W.setProp(''); W.setHideTags({}); S.prop = ''; gameUI(); renderHud();
+  S.gphase = 'over'; W.setFreeze(false); W.setSpectate(false); S.wasStuck = false; W.setNoFly(false); W.setProp(''); W.setHideTags({}); S.prop = ''; gameUI(); renderHud();
   if (stopped || !g) return toast('🙈 숨바꼭질이 끝났어요.', 4000);
   const win = (left || []).map((no) => S.roster[no].n);
   modal('<h3>🏁 숨바꼭질 끝!</h3>' + (win.length ? '<p class="askmsg">끝까지 안 잡힌 사람 🎉</p><div class="names">' + win.map((n) => '<span class="nm">' + esc(n) + '</span>').join('') + '</div>' : '<p class="askmsg">👹 술래가 모두 찾았어요!</p>') + '<div class="row end"><button class="btn main" data-close>확인</button></div>');
 }
 
+/** 숨바꼭질에서 지금 내가 못 움직이는 때인가(찾는 시간의 숨는 사람) */
+function stuck() { return !!(S.game && S.gphase === 'seek' && !isIt(S.me) && !S.caught[S.me]); }
 /* ── 놀러 가기(1인칭) ── */
 function renderWalk() {
   const W = S.world, el = $('walkbtns'); if (!el) return;
   const near = W.near(), room = W.inRoom();
+  if (stuck()) {   // 🙈 숨바꼭질에서 못 움직이는 때: 들어가기·나가기·순간 이동·선물 단추를 모두 뺀다(몰래 자리를 옮기지 못하게). 자유 시점만 된다
+    el.innerHTML = '<div class="spechint glass">🎥 자유 시점 — 동그라미로 카메라를 움직이고 ▲▼ 로 높이를 바꿔요. 내 몸은 그 자리에 있어요.</div>';
+    const lf = $('lift'); if (lf) lf.classList.remove('hidden');
+    return;
+  }
   el.innerHTML =
     (room ? '<button class="btn main big" id="wOut">🚪 밖으로 나가기</button>'
       : (near ? '<button class="btn main big" id="wIn">🚪 ' + esc(near.name) + '네 집 들어가기</button>' : '')) +
