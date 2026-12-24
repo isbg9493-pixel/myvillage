@@ -61,7 +61,7 @@ export function createWorld(host, opt) {
     sel: null, room: { meshes: {}, shell: null },
     orbit: { yaw: 0, pitch: 0.95, dist: 26, tx: 0, ty: 0, tz: 0 },
     walk: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0, alt: 0, talt: 0, gy: 0, fly: false, fp: false, face: Math.PI }, lift: 0, chara: null,
-    orns: [], plaza: null, R0: 60, peers: {}, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
+    orns: [], plaza: null, R0: 60, peers: {}, freeze: false, noFly: false, propT: '', propM: null, hideTags: {}, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
   };
 
   /* ───────── 그림 무늬 ───────── */
@@ -401,7 +401,7 @@ export function createWorld(host, opt) {
     selected() { return S.sel; },
     /** 방식 바꾸기: 'edit' 꾸미기 · 'walk' 걷기 · 'tv' 전체 보기 */
     setMode(m) {
-      S.mode = m; select(null); if (S.chara) S.chara.root.visible = false;
+      S.mode = m; select(null); if (S.chara) S.chara.root.visible = false; if (S.propM) S.propM.visible = false;
       if (m === 'edit') { leaveRoom(true); focusLot(); }
       if (m === 'walk') { if (!S.inRoom) api.teleport(S.me || S.order[0]); else Object.assign(S.walk, { x: 0, z: 3.6, yaw: 0, pitch: 0 }); }
       if (m === 'tv') { leaveRoom(true); tvCam(); }
@@ -439,15 +439,24 @@ export function createWorld(host, opt) {
     /** 👫 친구 캐릭터: 친구가 보낸 자리 p = { x, z, r(보는 쪽 도), s(높이), a(들어가 있는 집 번호) } | null(떠남) */
     setPeer(no, p, name) {
       let P = S.peers[no];
-      if (!p) { if (P) { if (P.c) scene.remove(P.c.root); scene.remove(P.tag); P.tag.material.map.dispose(); P.tag.material.dispose(); delete S.peers[no]; } return; }
+      if (!p) { if (P) { if (P.c) scene.remove(P.c.root); if (P.pm) { scene.remove(P.pm); disposePart(P.pm); } scene.remove(P.tag); P.tag.material.map.dispose(); P.tag.material.dispose(); delete S.peers[no]; } return; }
       if (!P) {
         P = S.peers[no] = { no, c: null, x: p.x, z: p.z, alt: p.s || 0, face: rad(p.r), tag: label(name || no) };
         P.tag.scale.set(2.6, 0.65, 1); scene.add(P.tag);
       }
-      P.tx = p.x; P.tz = p.z; P.talt = p.s || 0; P.tface = rad(p.r); P.room = p.a || '';
+      P.tx = p.x; P.tz = p.z; P.talt = p.s || 0; P.tface = rad(p.r); P.room = p.a || ''; P.h = p.h || '';   // h = 변신한 물건 종류
       if (Math.hypot(P.tx - P.x, P.tz - P.z) > 25) { P.x = P.tx; P.z = P.tz; P.alt = P.talt; }   // 순간 이동(친구 마을 가기·집 드나들기)은 미끄러지지 않고 바로
     },
     peerCount() { return Object.keys(S.peers).length; },
+    /* 🙈 숨바꼭질용 */
+    setFreeze(b) { S.freeze = !!b; }, setNoFly(b) { S.noFly = !!b; if (b) S.walk.fly = false; },
+    setProp(t) { S.propT = t || ''; },
+    setHideTags(map) { S.hideTags = map || {}; },
+    /** 나와 같은 곳(바깥 또는 같은 집 안)에서 d 안에 있는 친구 번호들 */
+    peersNear(d) {
+      const W = S.walk, here = S.inRoom ? S.roomNo : '';
+      return Object.keys(S.peers).filter((no) => { const P = S.peers[no]; return P.room === here && Math.hypot(P.tx - W.x, P.tz - W.z) < d && Math.abs((P.talt || 0) - W.alt) < 4; });
+    },
     /** 🕊️ 날기 켜기/끄기 (집 안에서는 안 됨) · ▲▼ 누르는 동안 setLift(1 | -1 | 0) · 🎥 1인칭/3인칭 */
     setFly(on) { S.walk.fly = !!on && !S.inRoom; if (S.walk.fly && S.walk.talt < 12) S.walk.talt = 12; },
     flying() { return S.walk.fly; },
@@ -462,7 +471,7 @@ export function createWorld(host, opt) {
       const r = renderer.domElement.getBoundingClientRect();
       return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
     },
-    state() { return { mode: S.mode, inRoom: S.inRoom, roomNo: S.roomNo, sel: S.sel, walk: Object.assign({}, S.walk), near: S.near, calls: renderer.info.render.calls }; },
+    state() { return { mode: S.mode, inRoom: S.inRoom, roomNo: S.roomNo, sel: S.sel, walk: Object.assign({}, S.walk), near: S.near, prop: S.propT, freeze: S.freeze, calls: renderer.info.render.calls }; },
     frame(dt) { step(dt == null ? 0.016 : dt); },
     dispose() { cancelAnimationFrame(raf); ro.disconnect(); renderer.dispose(); host.removeChild(renderer.domElement); }
   };
@@ -590,7 +599,13 @@ export function createWorld(host, opt) {
       P.vis = P.room === here; P.moving = moving;
       P.y = (P.room ? 0 : hAt(P.x, P.z)) + P.alt;
       P.d = Math.hypot(P.x - camera.position.x, P.z - camera.position.z);
-      P.tag.visible = P.vis; P.tag.position.set(P.x, P.y + 2.55, P.z);
+      P.tag.visible = P.vis && !S.hideTags[no]; P.tag.position.set(P.x, P.y + 2.55, P.z);
+      if (P.pm && (!P.h || !P.vis || P.pm.userData.t !== P.h)) { scene.remove(P.pm); disposePart(P.pm); P.pm = null; }
+      if (P.vis && P.h) {                                // 변신한 친구는 물건 모양으로(가볍다 — 인원 제한 없음)
+        if (!P.pm) { P.pm = buildPart({ t: P.h }, ctxOf('')); P.pm.userData.t = P.h; scene.add(P.pm); }
+        P.pm.position.set(P.x, P.y + 0.05, P.z); P.pm.rotation.y = P.face; if (P.c) P.c.root.visible = false;
+        continue;
+      }
       if (P.vis) list.push(P); else if (P.c) P.c.root.visible = false;
     }
     list.sort((a, b) => a.d - b.d);
@@ -611,6 +626,8 @@ export function createWorld(host, opt) {
       const W = S.walk;
       let mx = S.move.x + (S.keys.KeyD || S.keys.ArrowRight ? 1 : 0) - (S.keys.KeyA || S.keys.ArrowLeft ? 1 : 0);
       let my = S.move.y + (S.keys.KeyS || S.keys.ArrowDown ? 1 : 0) - (S.keys.KeyW || S.keys.ArrowUp ? 1 : 0);
+      if (S.freeze) { mx = 0; my = 0; }                // 🙈 숨바꼭질: 숨는 시간에 술래는 못 움직인다
+      if (S.noFly) W.fly = false;
       const len = Math.hypot(mx, my); if (len > 1) { mx /= len; my /= len; }
       const fly = W.fly && !S.inRoom;
       const sp = (S.inRoom ? 3.2 : fly ? 17 : 7) * dt, fx = -Math.sin(W.yaw), fz = -Math.cos(W.yaw);
@@ -659,6 +676,12 @@ export function createWorld(host, opt) {
         S.chara.shadow.visible = W.alt < 0.5;
         poseChar(S.chara, W.alt > 0.6 ? (moving ? 'fly' : 'hover') : (moving ? 'run' : 'idle'), performance.now() / 1000, dt);
       }
+      // 🎭 변신(숨바꼭질): 내 캐릭터 대신 물건 모양으로 보인다
+      if (S.propT) {
+        if (!S.propM || S.propM.userData.t !== S.propT) { if (S.propM) { scene.remove(S.propM); disposePart(S.propM); } S.propM = buildPart({ t: S.propT }, ctxOf('')); S.propM.userData.t = S.propT; scene.add(S.propM); }
+        S.propM.visible = !W.fp; S.propM.position.set(W.x, Y + 0.05, W.z); S.propM.rotation.y = W.face;
+        if (S.chara) S.chara.root.visible = false;
+      } else if (S.propM) { scene.remove(S.propM); disposePart(S.propM); S.propM = null; }
       if (W.fp) { camera.position.set(W.x, Y + 1.6, W.z); camera.rotation.set(W.pitch, W.yaw, 0); }
       else {                                          // 3인칭: 캐릭터 뒤 위에서 따라간다
         const d = S.inRoom ? 3.6 : fly ? 10 : 6, el = clamp((fly ? 0.5 : 0.3) - W.pitch, -0.15, 1.35), ce = Math.cos(el);

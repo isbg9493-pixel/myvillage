@@ -11,7 +11,7 @@
  *
  * 교사 인정 방식(시즌트리와 같음): hosts/{내 uid} 에 비밀번호를 쓰면 규칙이 secret/pin 과 비교한다.
  */
-import { DEFAULT_OBJS } from './world.js?v=1224p';
+import { DEFAULT_OBJS } from './world.js?v=1224q';
 import { infoOf } from './parts.js';
 
 const T = { classes: {}, c: '', meta: null, roster: {}, vil: {}, vart: {}, xart: {}, artState: {}, offs: [] };
@@ -83,15 +83,18 @@ function draw() {
     '<p class="muted">들어온 학생 <b>' + inN + '/' + list.length + '</b> · 올린 그림 <b>' + artN + '</b>장</p></div>' +
     '<div class="row"><button class="btn ' + (locked ? 'danger' : 'ghost') + '" id="lock">' + (locked ? '🔒 꾸미기 잠김 — 풀기' : '🔓 꾸미기 잠그기') + '</button>' +
     '<a class="btn main" href="' + BASE + '?tv=1&c=' + T.c + '" target="_blank" rel="noopener">📺 TV 화면 열기</a>' +
+    '<button class="btn ' + (gameOn() ? 'danger' : 'ghost') + '" id="game">' + (gameOn() ? '🙈 숨바꼭질 끝내기' : '🙈 숨바꼭질') + '</button>' +
     '<button class="btn ghost" id="qr">📱 학생 입장 QR</button>' +
     (Object.keys(T.classes).length > 1 ? '<button class="btn ghost" id="back">다른 학급</button>' : '') + '</div></header>' +
     (T.rulesOk === false ? '<section class="card warn">⚠️ 보안 규칙을 아직 붙여 넣지 않았어요. 학생이 저장할 수 없어요. <a class="btn sm main" href="rules.html" target="_blank" rel="noopener">규칙 붙여 넣기</a></section>' : '') +
+    (gameOn() ? '<section class="card warn">🙈 숨바꼭질 중 (' + (T.meta.vgame.mode === 'prop' ? '변신' : '그냥 숨기') + (T.meta.vgame.zombie ? ' · 잡히면 술래' : '') + ') · 👹 술래: <b>' + Object.keys(T.meta.vgame.its || {}).map((no) => esc(T.roster[no] ? T.roster[no].n : no)).join(', ') + '</b> · 잡힌 사람: <b>' + (gameCaught().map((no) => esc(T.roster[no] ? T.roster[no].n : no)).join(', ') || '아직 없음') + '</b></section>' : '') +
     (locked ? '<section class="card warn">🔒 지금은 학생이 꾸밀 수 없고 <b>구경(놀러 가기)만</b> 할 수 있어요.</section>' : '') +
     '<section class="tgrid">' + list.map(card).join('') + '</section>' +
     '<footer class="tfoot"><a href="rules.html" target="_blank" rel="noopener">🛡️ 보안 규칙 안내</a> · <a href="' + SEASON + '" target="_blank" rel="noopener">🌳 시즌트리 선생님 화면(명단·학생 비밀번호 초기화)</a> · <a href="' + BASE + '" target="_blank" rel="noopener">학생 화면</a></footer>';
   window.scrollTo(0, sy);
   $('lock').onclick = () => FB.set(P() + 'meta/vlock', !locked).then(() => toast(locked ? '꾸미기를 풀었어요.' : '꾸미기를 잠갔어요. 학생은 구경만 할 수 있어요.'), () => toast('바꾸지 못했어요.'));
   $('qr').onclick = showQR;
+  $('game').onclick = () => { if (gameOn()) FB.remove(P() + 'meta/vgame').then(() => toast('숨바꼭질을 끝냈어요.')); else gameModal(); };
   if ($('back')) $('back').onclick = () => { T.picked = true; home(); };
   main().querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => delArt(b.dataset.no, b.dataset.del); });
   main().querySelectorAll('[data-gdel]').forEach((b) => { b.onclick = async () => { if (!(await ask('이 선물·편지를 지울까요?', '지우기', true))) return; FB.remove(P() + 'vil/' + b.dataset.from + '/objs/' + b.dataset.gdel).then(() => toast('지웠어요.'), () => toast('지우지 못했어요.')); }; });
@@ -136,6 +139,34 @@ async function resetLot(no) {
   if (!(await ask(T.roster[no].n + '의 마을을 처음 모습으로 되돌릴까요? 놓은 물건이 모두 사라져요. (올린 그림은 남아요)', '되돌리기', true))) return;
   const objs = JSON.parse(JSON.stringify(DEFAULT_OBJS)); objs._t = stamp();
   FB.set(P() + 'vil/' + no + '/objs', objs).then(() => toast('처음 모습으로 되돌렸어요.'), () => toast('되돌리지 못했어요.'));
+}
+/* 🙈 숨바꼭질: 판을 meta/vgame 에 쓴다(학생 화면이 따라 움직인다). 끝나는 시각이 지나면 저절로 끝난 것으로 본다 */
+function gameOn() { const g = T.meta && T.meta.vgame; return !!(g && g.on && FB.now() < g.t0 + (g.hide + g.dur) * 1000); }
+function gameCaught() { const g = T.meta.vgame, out = {}; nos().forEach((no) => { const c = T.vil[no] && T.vil[no].objs && T.vil[no].objs._c; if (c && String(c.g) === String(g.id) && c.f) Object.keys(c.f).forEach((k) => { out[k] = 1; }); }); return Object.keys(out); }
+function gameModal() {
+  const here = nos().filter((no) => T.vil[no] && T.vil[no].objs && T.vil[no].objs._p);      // 지금 놀러 가기 중인 학생
+  const joined = nos().filter((no) => T.vil[no] && T.vil[no].objs);
+  const picked = {};
+  modal('<h3>🙈 숨바꼭질 시작하기</h3><p class="muted">시작하면 모든 학생이 놀러 가기로 넘어가요. 지금 돌아다니는 학생 ' + here.length + '명.</p>' +
+    '<p class="lbl">숨는 방식</p><div class="seg full" id="gmode"><button data-v="prop" class="on">🎭 변신 (물건인 척)</button><button data-v="plain">🙈 그냥 숨기</button></div>' +
+    '<p class="lbl">술래</p><div class="seg full" id="gits"><button data-v="1" class="on">무작위 1명</button><button data-v="2">2명</button><button data-v="3">3명</button><button data-v="pick">직접 고르기</button></div>' +
+    '<div class="names hidden" id="gpick">' + joined.map((no) => '<button class="nm" data-no="' + no + '"><small>' + Number(no) + '</small>' + esc(T.roster[no].n) + '</button>').join('') + '</div>' +
+    '<label class="chk"><input type="checkbox" id="gz"> 잡히면 술래 편이 되기 (좀비 방식)</label>' +
+    '<p class="lbl">시간</p><div class="row"><label>숨는 시간 <select id="ghide"><option value="20">20초</option><option value="30" selected>30초</option><option value="45">45초</option><option value="60">1분</option></select></label>' +
+    '<label>찾는 시간 <select id="gdur"><option value="120">2분</option><option value="180" selected>3분</option><option value="300">5분</option></select></label></div>' +
+    '<p class="err hidden" id="gerr"></p><div class="row end"><button class="btn ghost" data-close>취소</button><button class="btn main" id="gstart">시작</button></div>');
+  const seg = (id) => { let v = document.querySelector('#' + id + ' .on').dataset.v; document.querySelectorAll('#' + id + ' button').forEach((b) => { b.onclick = () => { document.querySelectorAll('#' + id + ' button').forEach((x) => x.classList.toggle('on', x === b)); if (id === 'gits') $('gpick').classList.toggle('hidden', b.dataset.v !== 'pick'); }; }); };
+  seg('gmode'); seg('gits');
+  document.querySelectorAll('#gpick .nm').forEach((b) => { b.onclick = () => { picked[b.dataset.no] = !picked[b.dataset.no]; b.classList.toggle('sel', !!picked[b.dataset.no]); }; });
+  $('gstart').onclick = () => {
+    const err = (m) => { const e = $('gerr'); e.textContent = m; e.classList.remove('hidden'); };
+    const how = document.querySelector('#gits .on').dataset.v, its = {};
+    if (how === 'pick') Object.keys(picked).forEach((no) => { if (picked[no]) its[no] = 1; });
+    else { const pool = (here.length > Number(how) ? here : joined).slice(); for (let i = 0; i < Number(how) && pool.length; i++) its[pool.splice(Math.floor(Math.random() * pool.length), 1)[0]] = 1; }
+    if (!Object.keys(its).length) return err('술래를 한 명 이상 골라 주세요.');
+    const g = { id: FB.now(), on: true, mode: document.querySelector('#gmode .on').dataset.v, its, zombie: $('gz').checked, t0: FB.now(), hide: Number($('ghide').value), dur: Number($('gdur').value) };
+    FB.set(P() + 'meta/vgame', g).then(() => { closeModal(); toast('숨바꼭질 시작! 술래: ' + Object.keys(its).map((no) => T.roster[no].n).join(', ')); }, () => err('시작하지 못했어요.'));
+  };
 }
 function showQR() {
   const url = BASE + '?c=' + T.c;

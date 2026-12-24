@@ -9,14 +9,14 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224p';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224q';
 import { CATALOG, COLORS, infoOf } from './parts.js';
-import { prepareArt } from './art.js?v=1224p';
+import { prepareArt } from './art.js?v=1224q';
 
 const MAX_OBJ = 80, MAX_ART = 12;
 const qs = (k) => new URLSearchParams(location.search).get(k);
 const TV = qs('tv') === '1';
-const S = { c: '', meta: null, roster: {}, claim: {}, me: '', world: null, art: {}, xart: {}, artAt: {}, lotJson: {}, peerJson: {}, giftJson: {}, myGifts: [], v: {}, giftInit: false, tab: 'obj', seeded: false, offs: [] };
+const S = { c: '', meta: null, roster: {}, claim: {}, me: '', world: null, art: {}, xart: {}, artAt: {}, lotJson: {}, peerJson: {}, giftJson: {}, myGifts: [], v: {}, giftInit: false, game: null, gphase: '', caught: {}, myCaught: {}, playing: {}, prop: '', tab: 'obj', seeded: false, offs: [] };
 let FB = null;
 const app = () => $('app'), hud = () => $('hud');
 const P = () => 'classes/' + S.c + '/';
@@ -149,12 +149,13 @@ async function enter() {
   S.locked = S.meta.vlock === true;
   W.setMode(S.locked ? 'walk' : 'edit'); renderHud();
   startPresence();
+  setInterval(gameTick, 400);
   S.offs.push(FB.on(P() + 'meta', onMeta));
   if (!store('vg_tip')) { toast('물건을 눌러 고르고, 끌어서 옮겨요. 빈 곳을 끌면 마을이 돌아가요.', 6000); store('vg_tip', 1); }
 }
 
 function onVillage(v) {
-  v = v || {}; S.v = v; syncGifts(v);
+  v = v || {}; S.v = v; syncGifts(v); syncGame(v);
   nos().forEach((no) => {
     const objs = (v[no] && v[no].objs) || null;
     if (no === S.me) {                       // 내 땅은 처음 한 번만 받는다(그 뒤에는 이 기기가 원본)
@@ -185,6 +186,7 @@ async function teacherFix(objs, st) {
 /** 🔒 꾸미기 잠그기(meta/vlock): 꾸미던 학생은 놀러 가기로 넘어간다 */
 function onMeta(m) {
   if (!m) return; S.meta = m;
+  setGame(m.vgame || null);
   const lock = m.vlock === true; if (lock === S.locked) return; S.locked = lock;
   if (TV || !S.world) return;
   if (lock && S.world.mode() === 'edit') { closeModal(); S.world.setMode('walk'); }
@@ -210,6 +212,7 @@ function startPresence() {
     const W = S.world; if (!W || W.mode() !== 'walk' || document.hidden) return off();
     const w = W.state().walk, p = { t: '_p', x: Math.round(w.x * 10) / 10, z: Math.round(w.z * 10) / 10, r: Math.round((w.face * 180 / Math.PI) % 360), s: Math.round(w.alt * 10) / 10 };
     if (W.inRoom()) p.a = W.roomNo();
+    if (W.state().prop) p.h = W.state().prop;
     const j = JSON.stringify(p); if (j === last) return; last = j; on = true;
     FB.set(path, p).catch(() => {});
   }, 300);
@@ -241,12 +244,12 @@ function renderHud() {
   }
   hud().innerHTML =
     '<header class="top glass"><div class="ttl">🏘️ <b>' + esc(S.roster[S.me].n) + '</b>의 마을</div>' +
-    '<div class="seg" role="tablist"><button id="mEdit" class="' + (edit ? 'on' : '') + (S.locked ? ' locked' : '') + '">' + (S.locked ? '🔒' : '🛠') + ' 꾸미기</button><button id="mWalk" class="' + (edit ? '' : 'on') + '">🚶 놀러 가기</button></div>' +
+    '<div class="seg" role="tablist"><button id="mEdit" class="' + (edit ? 'on' : '') + (S.locked || gameActive() ? ' locked' : '') + '">' + (S.locked || gameActive() ? '🔒' : '🛠') + ' 꾸미기</button><button id="mWalk" class="' + (edit ? '' : 'on') + '">🚶 놀러 가기</button></div>' +
     '<button class="btn sm ghost" id="gifts" aria-label="받은 선물">🎁 <span id="giftn">' + S.myGifts.length + '</span></button>' +
     '<button class="btn sm ghost" id="more" aria-label="더 보기">⋯</button></header>' +
     (edit ? '<div id="selbar" class="selbar glass hidden"></div><div id="tray" class="tray glass"></div>'
       : '<div id="where" class="where glass">📍 마을 길</div><div id="joy" class="joy" aria-label="움직이기"><i></i></div><div id="lift" class="lift hidden"><button id="liftU" aria-label="위로">▲</button><button id="liftD" aria-label="아래로">▼</button></div><div id="walkbtns" class="walkbtns"></div>');
-  $('mEdit').onclick = () => { if (S.locked) return toast('🔒 지금은 구경하는 시간이에요.'); W.setMode('edit'); renderHud(); };
+  $('mEdit').onclick = () => { if (gameActive()) return toast('🙈 숨바꼭질 중에는 꾸밀 수 없어요.'); if (S.locked) return toast('🔒 지금은 구경하는 시간이에요.'); W.setMode('edit'); renderHud(); };
   $('mWalk').onclick = () => { W.setMode('walk'); renderHud(); toast('왼쪽 동그라미로 걷고, 화면을 끌어서 둘러봐요.', 4000); };
   $('more').onclick = moreMenu; $('gifts').onclick = giftsModal;
   if (edit) { renderTray(); renderSel(null); } else { joystick(); liftButtons(); renderWalk(); }
@@ -440,6 +443,88 @@ function giftsModal() {
   document.querySelectorAll('[data-hide]').forEach((b) => { b.onclick = () => { FB.set(P() + 'vil/' + S.me + '/objs/x' + b.dataset.hide, { t: '_x', x: 0, z: 0, a: b.dataset.hide }).then(() => { b.closest('.giftrow').remove(); }, () => toast('치우지 못했어요.')); }; });
 }
 
+/* ── 🙈 숨바꼭질 ──
+   판 = meta/vgame { id, on, mode:'prop'(변신)|'plain'(그냥), its:{번호:1}(술래), zombie(잡히면 술래로), t0(시작 시각), hide(숨는 초), dur(찾는 초) } — 선생님만 쓴다.
+   잡은 기록 = 술래 자기 자리 vil/{번호}/objs/_c { t:'_c', x:0, z:0, g:판 id, f:{잡힌 번호:1} } → 모두의 f 를 합친 것이 '잡힌 사람'.
+   변신한 물건은 내 자리 표시 _p 의 h 에 싣는다. (모두 기존 자리라 규칙을 바꾸지 않는다. 서로 믿고 하는 놀이 — 서버가 판정하지 않는다) */
+const PROPS = ['tree', 'pine', 'snowman', 'gift', 'lamp', 'mailbox', 'bench', 'fire'];
+const CATCH_R = 3.4;
+function gameActive() { return !!(S.game && S.gphase && S.gphase !== 'over'); }
+function isIt(no) { const g = S.game; return !!(g && ((g.its && g.its[no]) || (g.zombie && S.caught[no]))); }
+function setGame(g) {
+  const id = g && g.on ? String(g.id) : '', cur = S.game ? String(S.game.id) : '';
+  if (id === cur) { if (id) S.game = g; return; }
+  const was = gameActive();
+  S.game = id ? g : null; S.caught = {}; S.myCaught = {}; S.playing = {}; S.prop = '';
+  if (!id) { if (was) finishGame(true); S.gphase = ''; gameUI(); return; }
+  S.gphase = '';                                            // gameTick 이 단계를 정한다
+  const W = S.world; closeModal();
+  if (W.mode() !== 'walk') W.setMode('walk');
+  W.setFly(false); W.setNoFly(true); syncGame(S.v); renderHud();
+}
+function syncGame(v) {
+  const g = S.game; if (!g) return;
+  const caught = {};
+  nos().forEach((no) => { const objs = (v[no] && v[no].objs) || {}; if (objs._p) S.playing[no] = 1; const c = objs._c; if (c && String(c.g) === String(g.id) && c.f) Object.keys(c.f).forEach((k) => { caught[k] = 1; }); });
+  if (caught[S.me] && !S.caught[S.me] && gameActive()) toast(g.zombie ? '😱 잡혔어요! 이제 나도 술래예요. 친구들을 찾아요!' : '😱 잡혔어요! 끝날 때까지 구경해요.', 5000);
+  S.caught = caught;
+}
+function gameTick() {
+  const g = S.game, W = S.world; if (!g || !W || S.gphase === 'over') return;
+  const now = FB.now(), tHide = g.t0 + g.hide * 1000, tEnd = tHide + g.dur * 1000;
+  S.playing[S.me] = 1;
+  const left = Object.keys(S.playing).filter((no) => !isIt(no) && !S.caught[no]);
+  let ph = now < tHide ? 'hide' : now < tEnd ? 'seek' : 'over';
+  if (ph === 'seek' && !left.length && Object.keys(S.playing).some((no) => S.caught[no])) ph = 'over';   // 모두 찾음
+  const it = isIt(S.me), out = !!S.caught[S.me] && !it;
+  if (ph !== S.gphase) {
+    S.gphase = ph;
+    if (ph === 'over') { finishGame(false, left); return; }
+    if (W.mode() !== 'walk') { W.setMode('walk'); }
+    renderHud();
+    if (ph === 'hide') toast(it ? '👹 내가 술래예요! 친구들이 숨을 때까지 기다려요.' : (g.mode === 'prop' ? '🎭 물건으로 변신했어요! 마을 물건인 척 숨어요.' : '🙈 숨어요! 집 뒤나 집 안이 좋아요.'), 5000);
+    if (ph === 'seek') toast(it ? '🔍 찾으러 가요! 가까이 가서 [찾았다!]를 눌러요.' : '👀 술래가 찾기 시작했어요!', 4000);
+  }
+  W.setFreeze(it && ph === 'hide'); W.setNoFly(true);
+  // 변신: 숨는 사람만. 술래·잡힌 사람은 원래 모습
+  if (g.mode === 'prop' && !it && !out) { if (!S.prop) S.prop = PROPS[Math.floor(Math.random() * PROPS.length)]; W.setProp(S.prop); } else W.setProp('');
+  // 술래 화면에서는 숨는 사람 이름표를 가린다
+  const hide = {}; if (it) nos().forEach((no) => { if (!isIt(no) && !S.caught[no]) hide[no] = 1; });
+  W.setHideTags(hide);
+  gameUI(ph, it, out, Math.max(0, Math.ceil(((ph === 'hide' ? tHide : tEnd) - now) / 1000)), left.length);
+}
+/** 숨바꼭질 띠·가림막·단추(화면 맨 위에 따로 붙인다 — 다른 단추를 다시 그려도 남게) */
+function gameUI(ph, it, out, sec, left) {
+  let box = $('gbox');
+  if (!ph) { if (box) box.remove(); return; }
+  if (!box) { box = document.createElement('div'); box.id = 'gbox'; document.body.appendChild(box); }
+  const mm = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  const html = '<div class="gbar glass">' + (ph === 'hide' ? '🙈 숨는 시간 <b>' + sec + '</b>초' : '🔍 찾는 시간 <b>' + mm + '</b> · 남은 사람 <b>' + left + '</b>') + ' · ' + (it ? '나는 👹 술래' : out ? '나는 잡힘' : '나는 숨는 사람') + '</div>' +
+    (it && ph === 'hide' ? '<div class="gcover"><div><div class="big">👹</div><b>' + sec + '</b><p>친구들이 숨고 있어요…</p></div></div>' : '') +
+    (it && ph === 'seek' ? '<button class="btn main big gact" id="gcatch">🔍 찾았다!</button>' : '') +
+    (!it && !out && S.game.mode === 'prop' ? '<button class="btn glassbtn big gact" id="gprop">🎭 다른 물건으로</button>' : '');
+  const key = html.replace(/<b>[^<]*<\/b>/g, '');           // 숫자만 바뀔 때는 단추를 다시 만들지 않는다(누르는 중에 사라지지 않게)
+  if (box.dataset.k !== key) { box.dataset.k = key; box.innerHTML = html; if ($('gcatch')) $('gcatch').onclick = tryCatch; if ($('gprop')) $('gprop').onclick = () => { S.prop = PROPS[(PROPS.indexOf(S.prop) + 1) % PROPS.length]; S.world.setProp(S.prop); }; }
+  else { const bs = box.querySelectorAll('.gbar b, .gcover b'), vals = ph === 'hide' ? [sec, sec] : [mm, left]; bs.forEach((b, i) => { b.textContent = vals[i] == null ? sec : vals[i]; }); }
+}
+let catchCool = 0;
+function tryCatch() {
+  const g = S.game, W = S.world; if (!g || S.gphase !== 'seek' || !isIt(S.me)) return;
+  if (Date.now() < catchCool) return toast('잠깐 숨을 고르고 다시 찾아요…');
+  const near = W.peersNear(CATCH_R).filter((no) => !isIt(no) && !S.caught[no]);
+  if (!near.length) { catchCool = Date.now() + 3000; return toast('여기에는 아무도 없어요! (3초 쉬기)', 2500); }
+  near.forEach((no) => { S.myCaught[no] = 1; S.caught[no] = 1; });
+  FB.set(P() + 'vil/' + S.me + '/objs/_c', { t: '_c', x: 0, z: 0, g: g.id, f: S.myCaught }).catch(() => toast('저장하지 못했어요. 인터넷을 확인해 주세요.'));
+  toast('🎉 ' + near.map((no) => S.roster[no].n).join(', ') + ' 찾았다!', 4000);
+}
+function finishGame(stopped, left) {
+  const W = S.world, g = S.game;
+  S.gphase = 'over'; W.setFreeze(false); W.setNoFly(false); W.setProp(''); W.setHideTags({}); S.prop = ''; gameUI(); renderHud();
+  if (stopped || !g) return toast('🙈 숨바꼭질이 끝났어요.', 4000);
+  const win = (left || []).map((no) => S.roster[no].n);
+  modal('<h3>🏁 숨바꼭질 끝!</h3>' + (win.length ? '<p class="askmsg">끝까지 안 잡힌 사람 🎉</p><div class="names">' + win.map((n) => '<span class="nm">' + esc(n) + '</span>').join('') + '</div>' : '<p class="askmsg">👹 술래가 모두 찾았어요!</p>') + '<div class="row end"><button class="btn main" data-close>확인</button></div>');
+}
+
 /* ── 놀러 가기(1인칭) ── */
 function renderWalk() {
   const W = S.world, el = $('walkbtns'); if (!el) return;
@@ -452,7 +537,7 @@ function renderWalk() {
     '<button class="btn glassbtn" id="wView">🎥 ' + (W.first() ? '내 모습 보기' : '내 눈으로 보기') + '</button></div>' +
     '<div class="row"><button class="btn glassbtn" id="wFriends">🏘️ ' + (S.me ? '친구 마을 가기' : '마을 골라 가기') + '</button>' + (S.me ? '<button class="btn glassbtn" id="wHome">🏡 내 마을로</button>' : '') + '</div>';
   const lift = $('lift'); if (lift) lift.classList.toggle('hidden', !W.flying() || room);
-  if ($('wFly')) $('wFly').onclick = () => { W.setFly(!W.flying()); renderWalk(); if (W.flying()) toast('▲▼ 로 높이를 바꿔요. 큰 트리 꼭대기까지 올라가 보세요!', 4000); };
+  if ($('wFly')) $('wFly').onclick = () => { if (gameActive()) return toast('🙈 숨바꼭질 중에는 날 수 없어요.'); W.setFly(!W.flying()); renderWalk(); if (W.flying()) toast('▲▼ 로 높이를 바꿔요. 큰 트리 꼭대기까지 올라가 보세요!', 4000); };
   $('wView').onclick = () => { W.setFirst(!W.first()); renderWalk(); };
   if ($('wIn')) $('wIn').onclick = () => { W.enterNear(); renderWalk(); const w = $('where'); if (w) w.textContent = '🏠 ' + S.roster[W.roomNo()].n + '네 집 안'; };
   if ($('wOut')) $('wOut').onclick = () => { W.exitRoom(); renderWalk(); };
