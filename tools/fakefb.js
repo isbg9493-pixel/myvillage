@@ -1,5 +1,7 @@
 /* 시험용 가짜 Firebase — 메모리 안의 나무(window.__DB)에 읽고 쓴다. 규칙 검사는 하지 않는다(화면 흐름 시험용). */
 (function () {
+  /* 다른 화면 안(iframe)에서 열리면 바깥 화면의 가짜 DB 를 함께 쓴다 → 선생님·학생 화면을 한 번에 시험 */
+  if (window.parent !== window && window.parent.FB) { window.FB = window.parent.FB; window.__read = window.parent.__read; window.__fbResolve(window.FB); return; }
   var DB = window.__DB || {}, subs = [];
   function seg(p) { return String(p || '').split('/').filter(Boolean); }
   function read(p) { var n = DB, s = seg(p); for (var i = 0; i < s.length; i++) { if (n == null || typeof n !== 'object') return null; n = n[s[i]]; } return n === undefined ? null : JSON.parse(JSON.stringify(n)); }

@@ -9,14 +9,14 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224a';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224c';
 import { CATALOG, COLORS, infoOf } from './parts.js';
-import { prepareArt } from './art.js?v=1224a';
+import { prepareArt } from './art.js?v=1224c';
 
 const MAX_OBJ = 80, MAX_ART = 12;
 const qs = (k) => new URLSearchParams(location.search).get(k);
 const TV = qs('tv') === '1';
-const S = { c: '', meta: null, roster: {}, claim: {}, me: '', world: null, art: {}, artAt: {}, lotJson: {}, tab: 'obj', seeded: false, offs: [] };
+const S = { c: '', meta: null, roster: {}, claim: {}, me: '', world: null, art: {}, xart: {}, artAt: {}, lotJson: {}, tab: 'obj', seeded: false, offs: [] };
 let FB = null;
 const app = () => $('app'), hud = () => $('hud');
 const P = () => 'classes/' + S.c + '/';
@@ -99,7 +99,29 @@ function askKey(no, force) {
 }
 
 /* ───────── 2. 마을 열기 ───────── */
-const getArt = (no, id) => (S.art[no] ? S.art[no][id] || null : null);
+/* 그림 찾기: 마을에 올린 그림(vart) 또는 크리스마스트리에서 그린 그림(xitems — id 앞에 'x') */
+const getArt = (no, id) => ((S.art[no] && S.art[no][id]) || (id && id[0] === 'x' && S.xart[id.slice(1)]) || null);
+/** 내가 쓸 수 있는 그림 모두: 트리에서 그린 것 + 여기 올린 것 */
+function myArts() {
+  const out = {};
+  Object.keys(S.xart).forEach((k) => { if (S.xart[k].no === S.me) out['x' + k] = S.xart[k]; });
+  return Object.assign(out, S.art[S.me] || {});
+}
+/** 🎄 크리스마스트리 앱의 오너먼트·선물 그림을 가져온다(읽기만). 큰 트리에 모두 걸고, 내 것은 [내 그림]에 넣는다 */
+async function loadXmas() {
+  let x = null; try { x = await FB.get(P() + 'xitems'); } catch (e) { return; }
+  const ids = Object.keys(x || {}).filter((k) => x[k] && x[k].img && !x[k].hid && (x[k].t === 'orn' || x[k].t === 'gift'));
+  await Promise.all(ids.map((k) => new Promise((res) => {
+    const im = new Image();
+    im.onload = () => { S.xart[k] = { img: x[k].img, w: im.width, h: im.height, at: Number(x[k].at) || 0, no: x[k].no, x: 1 }; res(); };
+    im.onerror = res; im.src = x[k].img;
+  })));
+  if (!S.world) return;
+  S.world.setOrnaments(Object.keys(S.xart).sort().map((k) => S.xart[k]));
+  nos().forEach((no) => { if (no !== S.me && S.lotJson[no] && S.lotJson[no].indexOf('"a":"x') > 0) S.world.setLot(no, JSON.parse(S.lotJson[no])); });   // 트리 그림을 쓴 친구 땅 다시 그리기
+  if (S.me && S.seeded) S.world.refresh();
+  if ($('tray')) renderTray();
+}
 function usedArt(objs) { return Object.values(objs || {}).map((o) => o && o.a).filter(Boolean); }
 /** 그 학생 그림이 아직 없으면 한 번 받아 온다(8초 안에 또 묻지 않는다) */
 async function ensureArt(no, objs) {
@@ -122,8 +144,11 @@ async function enter() {
   W.setMe(S.me); W.setLayout(nos(), names, S.meta.name);
   if (S.me) { try { S.art[S.me] = (await FB.get(P() + 'vart/' + S.me)) || {}; } catch (e) { S.art[S.me] = {}; } S.artAt[S.me] = Date.now(); }
   S.offs.push(FB.on(P() + 'vil', onVillage, (e) => { needRules(); }));
+  loadXmas();
   if (TV) { W.setMode('tv'); hud().innerHTML = '<div class="tvtitle glass">🏘️ ' + esc(S.meta.name || '') + ' 크리스마스 마을</div>'; return; }
-  W.setMode('edit'); renderHud();
+  S.locked = S.meta.vlock === true;
+  W.setMode(S.locked ? 'walk' : 'edit'); renderHud();
+  S.offs.push(FB.on(P() + 'meta', onMeta));
   if (!store('vg_tip')) { toast('물건을 눌러 고르고, 끌어서 옮겨요. 빈 곳을 끌면 마을이 돌아가요.', 6000); store('vg_tip', 1); }
 }
 
@@ -132,7 +157,9 @@ function onVillage(v) {
   nos().forEach((no) => {
     const objs = (v[no] && v[no].objs) || null;
     if (no === S.me) {                       // 내 땅은 처음 한 번만 받는다(그 뒤에는 이 기기가 원본)
-      if (S.seeded) return; S.seeded = true;
+      const st = (objs && objs._t && objs._t.z) || 0;
+      if (S.seeded) { if (st && st !== S.stamp) teacherFix(objs, st); return; }
+      S.seeded = true; S.stamp = st;
       if (!objs) { FB.set(P() + 'vil/' + no + '/objs', DEFAULT_OBJS).catch(needRules); S.world.setLot(no, JSON.parse(JSON.stringify(DEFAULT_OBJS))); }
       else S.world.setLot(no, objs);
       return;
@@ -141,6 +168,23 @@ function onVillage(v) {
     if (S.lotJson[no] === j) return; S.lotJson[no] = j;
     ensureArt(no, objs).then(() => S.world.setLot(no, objs));
   });
+}
+/** 선생님이 내 그림을 지우거나 마을을 되돌렸다 → 서버 것으로 다시 맞춘다 */
+async function teacherFix(objs, st) {
+  S.stamp = st;
+  Object.keys(pend).forEach((id) => { clearTimeout(pend[id]); delete pend[id]; });   // 아직 안 보낸 저장은 버린다(지운 것이 되살아나지 않게)
+  try { S.art[S.me] = (await FB.get(P() + 'vart/' + S.me)) || {}; } catch (e) {}
+  const W = S.world; if (W.inRoom() && W.mode() === 'edit') W.setMode('edit');
+  W.setLot(S.me, objs); if ($('tray')) renderTray(); renderSel(null);
+  toast('선생님이 마을을 정리했어요.', 4000);
+}
+/** 🔒 꾸미기 잠그기(meta/vlock): 꾸미던 학생은 놀러 가기로 넘어간다 */
+function onMeta(m) {
+  if (!m) return; S.meta = m;
+  const lock = m.vlock === true; if (lock === S.locked) return; S.locked = lock;
+  if (TV || !S.world) return;
+  if (lock && S.world.mode() === 'edit') { closeModal(); S.world.setMode('walk'); }
+  renderHud(); toast(lock ? '🔒 지금은 구경하는 시간이에요. 친구 마을에 놀러 가 보세요!' : '🔓 다시 꾸밀 수 있어요!', 4500);
 }
 function needRules() {
   if ($('rules')) return;
@@ -165,11 +209,11 @@ function renderHud() {
   const W = S.world, edit = W.mode() === 'edit';
   hud().innerHTML =
     '<header class="top glass"><div class="ttl">🏘️ <b>' + esc(S.roster[S.me].n) + '</b>의 마을</div>' +
-    '<div class="seg" role="tablist"><button id="mEdit" class="' + (edit ? 'on' : '') + '">🛠 꾸미기</button><button id="mWalk" class="' + (edit ? '' : 'on') + '">🚶 놀러 가기</button></div>' +
+    '<div class="seg" role="tablist"><button id="mEdit" class="' + (edit ? 'on' : '') + (S.locked ? ' locked' : '') + '">' + (S.locked ? '🔒' : '🛠') + ' 꾸미기</button><button id="mWalk" class="' + (edit ? '' : 'on') + '">🚶 놀러 가기</button></div>' +
     '<button class="btn sm ghost" id="more" aria-label="더 보기">⋯</button></header>' +
     (edit ? '<div id="selbar" class="selbar glass hidden"></div><div id="tray" class="tray glass"></div>'
       : '<div id="where" class="where glass">📍 마을 길</div><div id="joy" class="joy" aria-label="움직이기"><i></i></div><div id="walkbtns" class="walkbtns"></div>');
-  $('mEdit').onclick = () => { W.setMode('edit'); renderHud(); };
+  $('mEdit').onclick = () => { if (S.locked) return toast('🔒 지금은 구경하는 시간이에요.'); W.setMode('edit'); renderHud(); };
   $('mWalk').onclick = () => { W.setMode('walk'); renderHud(); toast('왼쪽 동그라미로 걷고, 화면을 끌어서 둘러봐요.', 4000); };
   $('more').onclick = moreMenu;
   if (edit) { renderTray(); renderSel(null); } else { joystick(); renderWalk(); }
@@ -187,7 +231,7 @@ function moreMenu() {
 /* ── 꾸미기: 아래 물건 줄 ── */
 function renderTray() {
   const W = S.world, el = $('tray'); if (!el) return;
-  const room = W.inRoom(), items = room ? CATALOG.in : CATALOG.out, arts = S.art[S.me] || {};
+  const room = W.inRoom(), items = room ? CATALOG.in : CATALOG.out, arts = myArts();
   const ids = Object.keys(arts).sort((a, b) => (arts[a].at || 0) - (arts[b].at || 0));
   el.innerHTML =
     '<div class="trayhead"><div class="seg sm"><button id="tObj" class="' + (S.tab === 'obj' ? 'on' : '') + '">' + (room ? '🛋️ 집 안 물건' : '🏡 마당 물건') + '</button><button id="tArt" class="' + (S.tab === 'art' ? 'on' : '') + '">✏️ 내 그림 <span id="artn">' + ids.length + '</span></button></div>' +
@@ -196,7 +240,7 @@ function renderTray() {
     '<div class="chips" id="chips">' + (S.tab === 'obj'
       ? items.map((i) => '<button class="chip" data-t="' + i.t + '"><span class="ico">' + i.ico + '</span>' + i.n + '</button>').join('')
       : '<button class="chip add" id="up"><span class="ico">＋</span>그림 올리기</button>' +
-        ids.map((id) => '<div class="chip art" data-a="' + id + '"><img alt="내 그림" src="' + arts[id].img + '"><button class="x" data-x="' + id + '" aria-label="그림 지우기">✕</button></div>').join('') +
+        ids.map((id) => '<div class="chip art" data-a="' + id + '"><img alt="내 그림" src="' + arts[id].img + '">' + (arts[id].x ? '<span class="from">🎄</span>' : '<button class="x" data-x="' + id + '" aria-label="그림 지우기">✕</button>') + '</div>').join('') +
         (ids.length ? '' : '<p class="tip">키노트에서 그린 그림을 <b>배경 투명 PNG</b>로 내보내 올려 보세요. 마을에 두툼한 입체로 세워져요!</p>')) +
     '</div>';
   $('tObj').onclick = () => { S.tab = 'obj'; renderTray(); };
@@ -218,7 +262,7 @@ function addItem(t) {
   const o = { t };
   if (t === 'frame') { o.r = 0; o.x = 0; }
   W.add(o); renderTrayCount();
-  if (info.skin && !Object.keys(S.art[S.me] || {}).length && !store('vg_skin')) { toast('🎨 [그림 입히기]로 내 그림을 ' + info.n + '에 입힐 수 있어요.', 5000); store('vg_skin', 1); }
+  if (info.skin && !Object.keys(myArts()).length && !store('vg_skin')) { toast('🎨 [그림 입히기]로 내 그림을 ' + info.n + '에 입힐 수 있어요.', 5000); store('vg_skin', 1); }
 }
 
 /* ── 고른 물건 단추 ── */
@@ -246,7 +290,7 @@ function renderSel(o) {
 
 /** 내 그림 고르기 창 → cb(그림 id | null) */
 function pickArt(cb, canClear) {
-  const arts = S.art[S.me] || {}, ids = Object.keys(arts);
+  const arts = myArts(), ids = Object.keys(arts);
   modal('<h3>🖌️ 어떤 그림을 입힐까요?</h3>' +
     (ids.length ? '<div class="artgrid">' + ids.map((id) => '<button class="artbtn" data-a="' + id + '"><img alt="내 그림" src="' + arts[id].img + '"></button>').join('') + '</div>'
       : '<p class="muted">아직 올린 그림이 없어요. 먼저 [✏️ 내 그림]에서 그림을 올려 주세요.</p>') +
@@ -256,7 +300,7 @@ function pickArt(cb, canClear) {
 }
 /** 벽지·바닥 고르기 */
 function pickFixed(t) {
-  const W = S.world, wall = t === 'wallp', arts = S.art[S.me] || {}, ids = Object.keys(arts);
+  const W = S.world, wall = t === 'wallp', arts = myArts(), ids = Object.keys(arts);
   modal('<h3>' + (wall ? '🧱 벽지 고르기' : '🟫 바닥 색 고르기') + '</h3><div class="swatches">' +
     COLORS.map((c, i) => '<button class="sw" data-c="' + i + '" style="background:' + c + '" aria-label="색 ' + (i + 1) + '"></button>').join('') + '</div>' +
     (wall && ids.length ? '<p class="muted">내 그림으로 벽지 만들기</p><div class="artgrid">' + ids.map((id) => '<button class="artbtn" data-a="' + id + '"><img alt="내 그림" src="' + arts[id].img + '"></button>').join('') + '</div>' : '') +

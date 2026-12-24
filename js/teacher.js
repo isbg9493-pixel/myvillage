@@ -1,0 +1,122 @@
+/**
+ * 크리스마스 우리 마을 — 선생님 화면 (모듈)
+ *
+ * 흐름: 선생님 비밀번호(시즌트리와 같은 번호) → 학급 고르기 → 현황판
+ * 하는 일
+ *   - 학생별 현황(들어왔는지·물건 수·그림)을 실시간으로 본다
+ *   - 그림 지우기 / 마을 처음으로 되돌리기 (학생 화면이 바로 따라온다 — objs/_t 도장)
+ *   - 🔒 꾸미기 잠그기(meta/vlock): 학생은 구경만. 발표·감상 시간용
+ *   - TV 화면 열기, 학생 입장 QR, 보안 규칙 안내
+ * 학급·명단·학생 비밀번호 관리는 시즌트리 선생님 화면에서 한다(여기서는 만들지 않는다).
+ *
+ * 교사 인정 방식(시즌트리와 같음): hosts/{내 uid} 에 비밀번호를 쓰면 규칙이 secret/pin 과 비교한다.
+ */
+import { DEFAULT_OBJS } from './world.js?v=1224c';
+import { infoOf } from './parts.js';
+
+const T = { classes: {}, c: '', meta: null, roster: {}, vil: {}, vart: {}, offs: [] };
+let FB = null;
+const main = () => $('main');
+const P = () => 'classes/' + T.c + '/';
+const BASE = location.origin + location.pathname.replace(/teacher\.html$/, '');
+const SEASON = BASE.replace(/myvillage\/$/, 'seasontree/') + 'teacher.html';
+
+fbReady.then((fb) => { FB = fb; FB.get('classList').then((v) => { T.classes = v || {}; home(); }, login); },
+  () => { main().innerHTML = '<section class="card"><h2>연결하지 못했어요</h2><button class="btn main" onclick="location.reload()">새로 고침</button></section>'; });
+
+function login(msg) {
+  main().innerHTML = '<section class="card tlogin"><h1>🎓 선생님 화면</h1><p class="muted"><b>시즌트리 선생님 비밀번호</b>를 넣어 주세요.</p>' +
+    (typeof msg === 'string' ? '<p class="err">' + esc(msg) + '</p>' : '') +
+    '<input id="pin" type="password" class="keyin pin" autocomplete="off" placeholder="비밀번호"><button class="btn main wide" id="go">들어가기</button></section>';
+  const go = () => {
+    const p = $('pin').value.trim(); if (p.length < 4) return toast('비밀번호를 넣어 주세요.');
+    FB.set('hosts/' + FB.uid, p).then(() => FB.get('classList')).then((v) => { T.classes = v || {}; home(); }, () => login('비밀번호가 맞지 않아요.'));
+  };
+  $('go').onclick = go; $('pin').onkeydown = (e) => { if (e.key === 'Enter') go(); }; $('pin').focus();
+}
+
+function home() {
+  T.offs.forEach((f) => f()); T.offs = [];
+  const codes = Object.keys(T.classes).sort((a, b) => (T.classes[b].created || 0) - (T.classes[a].created || 0));
+  const last = store('st_c');
+  if (codes.length === 1 || (last && T.classes[last] && !T.picked)) { T.picked = true; return openClass(codes.length === 1 ? codes[0] : last); }
+  main().innerHTML = '<section class="card"><h1>🎓 학급 고르기</h1>' +
+    (codes.length ? '<div class="names">' + codes.map((c) => '<button class="nm" data-c="' + c + '"><small>' + c + '</small>' + esc(T.classes[c].name || '') + '</button>').join('') + '</div>'
+      : '<p class="muted">아직 학급이 없어요. 시즌트리 선생님 화면에서 학급과 명단을 먼저 만들어 주세요.</p>') +
+    '<a class="btn ghost" href="' + SEASON + '" target="_blank" rel="noopener">🌳 시즌트리 선생님 화면(학급·명단)</a></section>';
+  main().querySelectorAll('.nm').forEach((b) => { b.onclick = () => openClass(b.dataset.c); });
+}
+
+async function openClass(c) {
+  T.c = c; T.vil = {}; T.vart = {};
+  T.roster = (await FB.get(P() + 'roster')) || {};
+  T.offs.push(FB.on(P() + 'meta', (m) => { T.meta = m || {}; render(); }));
+  T.offs.push(FB.on(P() + 'vil', (v) => { T.vil = v || {}; T.rulesOk = true; render(); }, () => { T.rulesOk = false; render(); }));
+  T.offs.push(FB.on(P() + 'vart', (v) => { T.vart = v || {}; render(); }, () => {}));
+}
+
+const nos = () => Object.keys(T.roster).filter((n) => /^\d{2}$/.test(n) && n !== '00').sort();
+const real = (objs) => Object.keys(objs || {}).filter((id) => { const t = objs[id] && objs[id].t; return t && t !== '_t' && t !== 'wallp' && t !== 'floorp'; });
+
+let drawT = 0;
+function render() { clearTimeout(drawT); drawT = setTimeout(draw, 80); }   // 여러 자료가 한꺼번에 와도 한 번만 그린다
+function draw() {
+  if (!T.meta) return;
+  const list = nos(), locked = T.meta.vlock === true;
+  const inN = list.filter((no) => T.vil[no] && T.vil[no].objs).length;
+  const artN = list.reduce((s, no) => s + Object.keys(T.vart[no] || {}).length, 0);
+  const sy = window.scrollY;
+  main().innerHTML =
+    '<header class="thead card"><div><h1>🎓 ' + esc(T.meta.name || '') + ' <small>학급 코드 ' + T.c + '</small></h1>' +
+    '<p class="muted">들어온 학생 <b>' + inN + '/' + list.length + '</b> · 올린 그림 <b>' + artN + '</b>장</p></div>' +
+    '<div class="row"><button class="btn ' + (locked ? 'danger' : 'ghost') + '" id="lock">' + (locked ? '🔒 꾸미기 잠김 — 풀기' : '🔓 꾸미기 잠그기') + '</button>' +
+    '<a class="btn main" href="' + BASE + '?tv=1&c=' + T.c + '" target="_blank" rel="noopener">📺 TV 화면 열기</a>' +
+    '<button class="btn ghost" id="qr">📱 학생 입장 QR</button>' +
+    (Object.keys(T.classes).length > 1 ? '<button class="btn ghost" id="back">다른 학급</button>' : '') + '</div></header>' +
+    (T.rulesOk === false ? '<section class="card warn">⚠️ 보안 규칙을 아직 붙여 넣지 않았어요. 학생이 저장할 수 없어요. <a class="btn sm main" href="rules.html" target="_blank" rel="noopener">규칙 붙여 넣기</a></section>' : '') +
+    (locked ? '<section class="card warn">🔒 지금은 학생이 꾸밀 수 없고 <b>구경(놀러 가기)만</b> 할 수 있어요.</section>' : '') +
+    '<section class="tgrid">' + list.map(card).join('') + '</section>' +
+    '<footer class="tfoot"><a href="rules.html" target="_blank" rel="noopener">🛡️ 보안 규칙 안내</a> · <a href="' + SEASON + '" target="_blank" rel="noopener">🌳 시즌트리 선생님 화면(명단·학생 비밀번호 초기화)</a> · <a href="' + BASE + '" target="_blank" rel="noopener">학생 화면</a></footer>';
+  window.scrollTo(0, sy);
+  $('lock').onclick = () => FB.set(P() + 'meta/vlock', !locked).then(() => toast(locked ? '꾸미기를 풀었어요.' : '꾸미기를 잠갔어요. 학생은 구경만 할 수 있어요.'), () => toast('바꾸지 못했어요.'));
+  $('qr').onclick = showQR;
+  if ($('back')) $('back').onclick = () => { T.picked = true; home(); };
+  main().querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => delArt(b.dataset.no, b.dataset.del); });
+  main().querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => resetLot(b.dataset.reset); });
+}
+function card(no) {
+  const objs = T.vil[no] && T.vil[no].objs, arts = T.vart[no] || {}, ids = real(objs);
+  const out = ids.filter((id) => objs[id].sp !== 'i').length, inn = ids.length - out;
+  const aids = Object.keys(arts).sort((a, b) => (arts[a].at || 0) - (arts[b].at || 0));
+  const kinds = {}; ids.forEach((id) => { const i = infoOf(objs[id].t); kinds[i.ico] = (kinds[i.ico] || 0) + 1; });
+  return '<article class="card tcard' + (objs ? '' : ' off') + '"><h3><small>' + Number(no) + '</small> ' + esc(T.roster[no].n) +
+    (objs ? '<span class="pill ok">꾸미는 중</span>' : '<span class="pill">아직 안 들어옴</span>') + '</h3>' +
+    (objs ? '<p class="muted">마당 ' + out + '개 · 집 안 ' + inn + '개 · 그림 ' + aids.length + '장</p><p class="kinds">' + Object.keys(kinds).map((k) => k + '<small>' + kinds[k] + '</small>').join(' ') + '</p>' : '') +
+    (aids.length ? '<div class="tarts">' + aids.map((id) => '<div class="chip art"><img alt="' + esc(T.roster[no].n) + ' 그림" src="' + arts[id].img + '"><button class="x" data-no="' + no + '" data-del="' + id + '" aria-label="그림 지우기">✕</button></div>').join('') + '</div>' : '') +
+    (objs ? '<button class="btn sm ghost" data-reset="' + no + '">🧹 처음으로 되돌리기</button>' : '') + '</article>';
+}
+
+/** 학생 화면이 '선생님이 고쳤다'를 알아채게 찍는 도장(물건 모양을 한 표시 — 규칙이 t·x·z 를 요구해서) */
+const stamp = () => ({ t: '_t', x: 0, z: FB.now() });
+
+async function delArt(no, id) {
+  if (!(await ask(T.roster[no].n + '의 이 그림을 지울까요? 이 그림으로 세운 것도 함께 사라져요.', '지우기', true))) return;
+  const objs = (T.vil[no] && T.vil[no].objs) || {}, up = {};
+  up['vart/' + no + '/' + id] = null;
+  Object.keys(objs).forEach((k) => {
+    if (!objs[k] || objs[k].a !== id) return;
+    if (objs[k].t === 'art') up['vil/' + no + '/objs/' + k] = null; else up['vil/' + no + '/objs/' + k + '/a'] = null;
+  });
+  up['vil/' + no + '/objs/_t'] = stamp();
+  FB.update('classes/' + T.c, up).then(() => toast('그림을 지웠어요.'), (e) => { console.warn(e); toast('지우지 못했어요.'); });
+}
+async function resetLot(no) {
+  if (!(await ask(T.roster[no].n + '의 마을을 처음 모습으로 되돌릴까요? 놓은 물건이 모두 사라져요. (올린 그림은 남아요)', '되돌리기', true))) return;
+  const objs = JSON.parse(JSON.stringify(DEFAULT_OBJS)); objs._t = stamp();
+  FB.set(P() + 'vil/' + no + '/objs', objs).then(() => toast('처음 모습으로 되돌렸어요.'), () => toast('되돌리지 못했어요.'));
+}
+function showQR() {
+  const url = BASE + '?c=' + T.c;
+  modal('<h3>📱 학생 입장</h3><div id="qrbox" class="qrbox"></div><p class="muted center">' + esc(url) + '<br>학급 코드 <b>' + T.c + '</b></p><div class="row end"><button class="btn main" data-close>닫기</button></div>');
+  try { new QRCode($('qrbox'), { text: url, width: 260, height: 260 }); } catch (e) { $('qrbox').textContent = url; }
+}

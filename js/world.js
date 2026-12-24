@@ -19,6 +19,7 @@ import { buildPart, disposePart, COLORS, mat, G, put } from './parts.js';
 export const LOT = 16;      // 땅 한 칸 한 변
 export const PITCH = 21;    // 칸과 칸 사이(길 포함)
 export const ROOM = 5;      // 방 절반 크기(방은 10×10)
+const TREE_W = 6, TREE_H = 13;   // 광장 큰 트리(기본 트리의 가로 6배·세로 13배 ≈ 높이 48)
 
 /** 처음 들어온 학생 땅에 놓아 주는 기본 물건 */
 export const DEFAULT_OBJS = {
@@ -45,7 +46,7 @@ export function createWorld(host, opt) {
   const SKY = new THREE.Color('#16244a'), INDOOR = new THREE.Color('#2a1c14');
   scene.background = SKY.clone();
   scene.fog = new THREE.Fog(SKY.getHex(), 60, 190);
-  const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 400);
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 500);
   camera.rotation.order = 'YXZ';
   scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x8fa3c8, 2.1));
   const moon = new THREE.DirectionalLight(0xfff2d6, 1.6); moon.position.set(30, 60, 40); scene.add(moon);
@@ -59,7 +60,7 @@ export function createWorld(host, opt) {
     sel: null, room: { meshes: {}, shell: null },
     orbit: { yaw: 0, pitch: 0.95, dist: 26, tx: 0, ty: 0, tz: 0 },
     walk: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0 },
-    move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
+    orns: [], plaza: null, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
   };
 
   /* ───────── 그림 무늬 ───────── */
@@ -132,9 +133,10 @@ export function createWorld(host, opt) {
     for (let i = 0; i < n; i++) {
       const cx = (i % cols) * PITCH - w / 2, cz = Math.floor(i / cols) * PITCH - d / 2;
       if (i === plaza) {                                   // 광장: 큰 트리 + 학급 이름
-        const t = buildPart({ t: 'tree' }, ctxOf('')); t.position.set(cx, 0, cz); t.scale.setScalar(3); base.add(t);
-        [[-4, 3, 0], [4, 3.5, 1], [0, 5, 3], [-3, -4, 4], [3.5, -3.5, 2]].forEach((p) => { const gf = buildPart({ t: 'gift', c: p[2] }, ctxOf('')); gf.position.set(cx + p[0], 0, cz + p[1]); gf.scale.setScalar(1.5); base.add(gf); });
-        const lb = label(title || '크리스마스 마을', true); lb.position.set(cx, 13.2, cz); base.add(lb);
+        const t = buildPart({ t: 'tree' }, ctxOf('')); t.position.set(cx, 0, cz); t.scale.set(TREE_W, TREE_H, TREE_W); base.add(t);   // 🗼 마을 어디서나 보이는 큰 트리
+        S.plaza = { x: cx, z: cz };
+        [[-4, 3, 0], [4, 3.5, 1], [0, 5, 3], [-3, -4, 4], [3.5, -3.5, 2]].forEach((p) => { const gf = buildPart({ t: 'gift', c: p[2] }, ctxOf('')); gf.position.set(cx + p[0] * 2.2, 0, cz + p[1] * 2.2); gf.scale.setScalar(2); base.add(gf); });
+        const lb = label(title || '크리스마스 마을', true); lb.position.set(cx, TREE_H * 3.75 + 5, cz); base.add(lb);
         continue;
       }
       const no = nos[k++];
@@ -149,6 +151,25 @@ export function createWorld(host, opt) {
       if (!L.objs) { L.objs = DEFAULT_OBJS; L.isDefault = true; rebuildLot(no); }
     }
     if (S.mode === 'tv') tvCam();
+    hangOrns();
+  }
+
+  /* ───────── 큰 트리에 거는 오너먼트(크리스마스트리 앱에서 그린 그림) ───────── */
+  let ornG = null;
+  function hangOrns() {
+    if (ornG) { village.remove(ornG); ornG.traverse((n) => { if (n.isSprite) { n.material.map.dispose(); n.material.dispose(); } }); ornG = null; }
+    if (!S.plaza || !S.orns.length) return;
+    ornG = new THREE.Group(); village.add(ornG);
+    S.orns.forEach((rec, i) => {
+      // 트리 겉면을 따라 나선으로: 아래는 넓게, 위로 갈수록 좁게
+      const yl = 0.75 + 2.35 * ((i * 0.618) % 1), a = i * 2.39996, r = (1.3 * (1 - (yl - 0.5) / 3.3)) * TREE_W + 0.6;
+      const tex = new THREE.Texture(); tex.colorSpace = THREE.SRGBColorSpace;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
+      const H = 3.2; sp.scale.set(H * (rec.w || 1) / (rec.h || 1), H, 1);
+      sp.position.set(S.plaza.x + Math.cos(a) * r, yl * TREE_H, S.plaza.z + Math.sin(a) * r);
+      loadInto(rec, (im) => { tex.image = im; tex.needsUpdate = true; sp.scale.set(H * im.width / im.height, H, 1); });
+      ornG.add(sp);
+    });
   }
 
   /* ───────── 물건 만들기·놓기 ───────── */
@@ -161,7 +182,7 @@ export function createWorld(host, opt) {
     } else { g.position.set(o.x, 0, o.z); g.rotation.y = rad(o.r); }
     g.scale.setScalar(o.s || 1);
   }
-  const isFixed = (o) => o.t === 'wallp' || o.t === 'floorp';
+  const isFixed = (o) => o.t === 'wallp' || o.t === 'floorp' || o.t === '_t';   // 벽지·바닥·선생님 도장은 놓는 물건이 아니다
   function makeMesh(no, id, o) {
     const g = buildPart(o, ctxOf(no)); g.userData.oid = id; applyT(g, o); return g;
   }
@@ -234,6 +255,8 @@ export function createWorld(host, opt) {
   const lim = () => (S.inRoom ? ROOM - 0.6 : LOT / 2 - 0.6);
   const api = {
     setLayout, setLot, canvas: renderer.domElement,
+    /** 큰 트리에 걸 그림들 [{img, w, h}] */
+    setOrnaments(list) { S.orns = list || []; hangOrns(); },
     setMe(no) { S.me = no; },
     count(sp) { const L = S.lots[S.me]; return L ? Object.values(L.objs).filter((o) => o && !isFixed(o) && (sp == null || (o.sp === 'i') === (sp === 'i'))).length : 0; },
     add(o) {
@@ -283,6 +306,8 @@ export function createWorld(host, opt) {
       });
       dropArtTex(S.me, artId); rebuildLot(S.me);
     },
+    /** 그림 자료가 늦게 왔을 때 내 땅을 다시 그린다 */
+    refresh() { const id = S.sel; rebuildLot(S.me); if (id) select(id); },
     select,
     selected() { return S.sel; },
     /** 방식 바꾸기: 'edit' 꾸미기 · 'walk' 걷기 · 'tv' 전체 보기 */
@@ -327,7 +352,7 @@ export function createWorld(host, opt) {
 
   function setFog(a, b) { scene.fog.near = a; scene.fog.far = b; }
   /** TV: 마을 전체가 한눈에 들어오는 거리에서 돈다(안개는 그보다 멀리) */
-  function tvCam() { const d = S.extent * 1.45 + 14; Object.assign(S.orbit, { tx: 0, ty: 0, tz: 0, pitch: 0.6, dist: d }); setFog(d * 1.2, d * 3.2); }
+  function tvCam() { const d = Math.max(S.extent * 1.45 + 14, 78); Object.assign(S.orbit, { tx: 0, ty: 14, tz: 0, pitch: 0.42, dist: d }); setFog(d * 1.2, d * 3.2); }
   function focusLot() {
     const L = S.lots[S.me]; if (!L) return;
     Object.assign(S.orbit, { tx: L.cx, ty: 1, tz: L.cz, yaw: 0, pitch: 0.66, dist: 24 });
@@ -353,6 +378,13 @@ export function createWorld(host, opt) {
   const snowGeo = new THREE.BufferGeometry(); snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
   const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.28, transparent: true, opacity: 0.9, depthWrite: false }));
   snow.frustumCulled = false; scene.add(snow);
+
+  /* ───────── 밤하늘 별 ───────── */
+  const starPos = new Float32Array(400 * 3);
+  for (let i = 0; i < 400; i++) { const a = Math.random() * Math.PI * 2, e = 0.08 + Math.random() * 1.4, R = 330; starPos[i * 3] = Math.cos(a) * Math.cos(e) * R; starPos[i * 3 + 1] = Math.sin(e) * R; starPos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * R; }
+  const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xfff6d0, size: 2.2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.9, depthWrite: false }));
+  stars.frustumCulled = false; village.add(stars);
 
   /* ───────── 손가락·마우스 ───────── */
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(), hitP = new THREE.Vector3();
@@ -471,7 +503,7 @@ export function createWorld(host, opt) {
         a[i * 3 + 1] -= dt * (2 + (i % 5) * 0.4);
         if (a[i * 3 + 1] < 0) a[i * 3 + 1] += 30;
       }
-      snow.position.set(cx, 0, cz); snowGeo.attributes.position.needsUpdate = true;
+      snow.position.set(cx, 0, cz); stars.position.set(cx, 0, cz); snowGeo.attributes.position.needsUpdate = true;
     }
     if (ring.visible) ring.material.opacity = 0.7 + 0.3 * Math.sin(performance.now() / 220);
     renderer.render(scene, camera);

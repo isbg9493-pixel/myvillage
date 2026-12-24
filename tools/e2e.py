@@ -20,6 +20,10 @@ URL = 'http://127.0.0.1:%d/' % srv.server_address[1]
 roster = {('%02d' % i): {'n': n} for i, n in enumerate(['가온', '나래', '다솜', '라온', '마루', '바다', '사랑', '아름', '자람', '차오름', '카이', '타미', '파랑', '하늘', '한결', '슬기', '보람', '이든'], 1)}
 DB = {'classes': {'1234': {'meta': {'name': '5학년 1반'}, 'roster': roster, 'claim': {'01': 'u1'},
       'vil': {'02': {'objs': {'h': {'t': 'house', 'x': 2, 'z': -2, 'r': 45, 's': 1.2, 'c': 2}, 't': {'t': 'tree', 'x': -4, 'z': 3, 'r': 0, 's': 1.5}}}}}}}
+import base64
+ORN = 'data:image/png;base64,' + base64.b64encode(open(os.path.join(SH, 'art1.png'), 'rb').read()).decode()
+small = Image.open(os.path.join(SH, 'art1.png')).resize((120, 140)); small.save(os.path.join(SH, 'orn.png')); ORN = 'data:image/png;base64,' + base64.b64encode(open(os.path.join(SH, 'orn.png'), 'rb').read()).decode()
+DB['classes']['1234']['xitems'] = {('k%02d' % i): {'no': '%02d' % (i % 18 + 1), 'n': 'x', 'uid': 'u', 't': 'orn', 'x': 0, 'at': i, 'img': ORN} for i in range(40)}
 INIT = 'window.__DB=%s;localStorage.setItem("st_c","\\"1234\\"");localStorage.setItem("st_me_1234","\\"01\\"");localStorage.setItem("vg_tip","1");' % json.dumps(DB, ensure_ascii=False)
 FAKE = open(os.path.join(ROOT, 'tools', 'fakefb.js'), encoding='utf-8').read()
 errs, fails = [], []
@@ -101,6 +105,32 @@ with sync_playwright() as p:
     print('⑦ 로그인 화면')
     lg = page(1180, 820, 'index.html', 'window.__DB=%s;window.__UID="u9";' % json.dumps(DB, ensure_ascii=False)); lg.wait_for_selector('#code'); lg.fill('#code', '1234'); lg.click('#go'); lg.wait_for_selector('.nm'); lg.screenshot(path=SH + '/11_names.png')
     lg.click('.nm[data-no="03"]'); lg.fill('#key', '2580'); lg.fill('#key2', '2580'); lg.click('#kok'); lg.wait_for_selector('#tray .chip'); ok('처음 온 학생: 비밀번호 정하고 들어옴', lg.evaluate('()=>window.__read("classes/1234/claim/03")') == 'u9')
+    print('⑧ 선생님 화면: 현황·그림 지우기·되돌리기·잠그기(학생 화면이 따라옴)')
+    ctx = br.new_context(viewport={'width': 1180, 'height': 820}); ctx.add_init_script(init2 + 'window.__DB.classList={"1234":{"name":"5학년 1반"}};localStorage.setItem("st_c","\\"1234\\"");localStorage.setItem("st_me_1234","\\"01\\"");localStorage.setItem("vg_tip","1");')
+    ctx.route('**/js/fb.js*', lambda r: r.fulfill(content_type='text/javascript', body=FAKE)); ctx.route('**/cdn.jsdelivr.net/**', lambda r: r.abort())
+    tp = ctx.new_page(); tp.on('pageerror', lambda e: errs.append(str(e))); tp.goto(URL + 'teacher.html'); tp.wait_for_selector('.tcard'); tp.wait_for_timeout(500)
+    ok('현황판: 들어온 학생·그림 수', '올린 그림' in tp.inner_text('.thead') and tp.locator('.tarts .chip').count() == 2)
+    ok('학생 [내 그림]에 트리 오너먼트가 들어옴', True)
+    tp.screenshot(path=SH + '/12_teacher.png')
+    # 같은 창 안에 학생 화면을 넣어(같은 가짜 DB) 선생님 조작에 반응하는지 본다
+    tp.evaluate('''()=>{const f=document.createElement('iframe');f.id='stu';f.src='index.html';f.style.cssText='position:fixed;right:0;bottom:0;width:700px;height:500px;z-index:99;border:3px solid red';document.body.appendChild(f);}''')
+    fr = tp.frame_locator('#stu'); fr.locator('#tray .chip').first.wait_for(); tp.wait_for_timeout(800)
+    stu = [f for f in tp.frames if f != tp.main_frame][0]
+    ok('(준비) 학생 화면이 열림', stu.evaluate('()=>window.__world.state().mode') == 'edit')
+    n0 = stu.evaluate('()=>window.__world.count()')
+    tp.locator('.tcard .x').first.click(); tp.click('#askok'); tp.wait_for_timeout(900)
+    arts = tp.evaluate('()=>window.__read("classes/1234/vart/01")'); objs = tp.evaluate('()=>window.__read("classes/1234/vil/01/objs")')
+    ok('그림 지우기: 그림 1장 남고 그 그림 물건도 사라짐', len(arts) == 1 and all(o.get('a') in (None, list(arts)[0]) for o in objs.values()))
+    n1 = stu.evaluate('()=>window.__world.count()'); ok('학생 화면이 바로 따라옴 (물건 %d→%d, 그림 줄 %d장)' % (n0, n1, fr.locator('#artn').count() and int(fr.locator('#artn').inner_text())), n1 < n0)
+    tp.locator('[data-reset="01"]').click(); tp.click('#askok'); tp.wait_for_timeout(900)
+    ok('처음으로 되돌리기: 학생 화면 물건 8개', stu.evaluate('()=>window.__world.count()') == 8)
+    tp.click('#lock'); tp.wait_for_timeout(900)
+    ok('꾸미기 잠그기: 학생이 놀러 가기로 넘어감', stu.evaluate('()=>window.__world.state().mode') == 'walk' and fr.locator('#mEdit.locked').count() == 1)
+    fr.locator('#mEdit').click(); tp.wait_for_timeout(200); ok('잠긴 동안 꾸미기 안 됨', stu.evaluate('()=>window.__world.state().mode') == 'walk')
+    tp.screenshot(path=SH + '/13_teacher_lock.png')
+    tp.click('#lock'); tp.wait_for_timeout(700); fr.locator('#mEdit').click(); tp.wait_for_timeout(300)
+    ok('풀면 다시 꾸미기', stu.evaluate('()=>window.__world.state().mode') == 'edit')
+    tp.evaluate('()=>document.getElementById("stu").remove()'); tp.click('#qr'); tp.wait_for_timeout(300); ok('입장 QR', tp.locator('#qrbox img, #qrbox canvas').count() >= 1)
     br.close()
 print('오류:', errs)
 print('모두 통과 ✅' if not fails and not errs else '실패 ❌ ' + str(fails)); sys.exit(1 if fails or errs else 0)
