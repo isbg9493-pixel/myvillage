@@ -9,9 +9,9 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224m';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224n';
 import { CATALOG, COLORS, infoOf } from './parts.js';
-import { prepareArt } from './art.js?v=1224m';
+import { prepareArt } from './art.js?v=1224n';
 
 const MAX_OBJ = 80, MAX_ART = 12;
 const qs = (k) => new URLSearchParams(location.search).get(k);
@@ -272,6 +272,7 @@ function renderTray() {
     '<div class="chips" id="chips">' + (S.tab === 'obj'
       ? items.map((i) => '<button class="chip" data-t="' + i.t + '"><span class="ico">' + i.ico + '</span>' + i.n + '</button>').join('')
       : '<button class="chip add" id="up"><span class="ico">＋</span>그림 올리기</button>' +
+        '<button class="chip cutsw' + (cutOn() ? ' on' : '') + '" id="cutsw" aria-pressed="' + cutOn() + '"><span class="ico">' + (cutOn() ? '🧽' : '⬜') + '</span>흰 배경 ' + (cutOn() ? '지우기' : '그대로') + '</button>' +
         ids.map((id) => '<div class="chip art" data-a="' + id + '"><img alt="내 그림" src="' + arts[id].img + '">' + (arts[id].x ? '<span class="from">🎄</span>' : '<button class="x" data-x="' + id + '" aria-label="그림 지우기">✕</button>') + '</div>').join('') +
         (ids.length ? '' : '<p class="tip">키노트에서 그린 그림을 <b>배경 투명 PNG</b>로 내보내 올려 보세요. 마을에 두툼한 입체로 세워져요!</p>')) +
     '</div>';
@@ -282,8 +283,11 @@ function renderTray() {
   el.querySelectorAll('.chip.art').forEach((b) => { b.onclick = (e) => { if (e.target.closest('.x')) return; if (full()) return; W.add({ t: 'art', a: b.dataset.a }); }; });
   el.querySelectorAll('.x').forEach((b) => { b.onclick = () => delArt(b.dataset.x); });
   if ($('up')) $('up').onclick = () => $('file').click();
+  if ($('cutsw')) $('cutsw').onclick = () => { store('vg_cut', cutOn() ? 0 : 1); renderTray(); toast(cutOn() ? '🧽 이제부터 올리는 그림은 흰 배경을 지워요.' : '⬜ 이제부터 올리는 그림은 흰 배경을 그대로 둬요.', 3500); };
   renderTrayCount();
 }
+/** 흰 배경 자동 지우기 켬/끔 (이 기기에 기억, 기본은 켬). 이미 올린 그림은 바뀌지 않는다 */
+function cutOn() { return store('vg_cut') !== 0; }
 function renderTrayCount() { const el = $('cnt'); if (el && S.world) el.textContent = '물건 ' + S.world.count() + '/' + MAX_OBJ; }
 function full() { if (S.world.count() >= MAX_OBJ) { toast('물건은 ' + MAX_OBJ + '개까지 놓을 수 있어요. 안 쓰는 물건을 지워 주세요.'); return true; } return false; }
 
@@ -348,7 +352,7 @@ $('file').addEventListener('change', async (e) => {
     const arts = S.art[S.me] = S.art[S.me] || {};
     if (Object.keys(arts).length >= MAX_ART) { toast('그림은 ' + MAX_ART + '장까지 올릴 수 있어요. 안 쓰는 그림을 지워 주세요.', 4000); break; }
     try {
-      const a = await prepareArt(f), id = 'a' + newId();
+      const a = await prepareArt(f, cutOn()), id = 'a' + newId();
       const rec = { img: a.img, w: a.w, h: a.h, at: FB.now() };
       await FB.set(P() + 'vart/' + S.me + '/' + id, rec);
       arts[id] = rec;

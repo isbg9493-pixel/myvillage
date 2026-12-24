@@ -52,10 +52,10 @@ function bounds(ctx, w, h) {
 }
 
 /**
- * 파일 → { img(data:image/png…), w, h, cut(배경을 지웠는지) }
+ * 파일 → { img(data:image/png…), w, h, cut(배경을 지웠는지) }   · cutBg=false 면 배경 지우기를 하지 않는다
  * 그림이 비어 있으면 EMPTY 오류.
  */
-export async function prepareArt(file) {
+export async function prepareArt(file, cutBg) {
   const url = URL.createObjectURL(file);
   let im;
   try { im = await loadImage(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
@@ -66,7 +66,7 @@ export async function prepareArt(file) {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const ctx = c.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(im, 0, 0, w, h);
-    const cut = removeBackground(ctx, w, h);
+    const cut = cutBg === false ? false : removeBackground(ctx, w, h);   // cutBg 가 false 면 배경을 그대로 둔다(흰색이 그림의 일부일 때)
     const b = bounds(ctx, w, h);
     if (!b) throw Object.assign(new Error('EMPTY'), { code: 'EMPTY' });
     const t = document.createElement('canvas'); t.width = b.w; t.height = b.h;

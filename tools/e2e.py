@@ -66,6 +66,10 @@ with sync_playwright() as p:
     ok('투명 그림은 둘레를 잘라 냄', arts[ids[0]]['w'] < 320 and arts[ids[0]]['h'] <= 320)
     objs = rd(pg, 'classes/1234/vil/01/objs'); ok('올린 그림이 마을에 세워짐', sum(1 for o in objs.values() if o['t'] == 'art') == 2)
     pg.screenshot(path=SH + '/2_art.png')
+    pg.click('#cutsw'); pg.set_input_files('#file', [SH + '/art2.png']); pg.wait_for_timeout(1500)
+    arts3 = rd(pg, 'classes/1234/vart/01'); new = [k for k in arts3 if k not in arts][0]
+    ok('흰 배경 그대로 올리기(끔): 그림이 네모 전체 (%dx%d)' % (arts3[new]['w'], arts3[new]['h']), arts3[new]['w'] == 320 and arts3[new]['h'] == 240)
+    pg.click('.chip.art [data-x="%s"]' % new); pg.click('#askok'); pg.wait_for_timeout(600); pg.click('#cutsw'); ok('다시 켬', pg.get_attribute('#cutsw', 'aria-pressed') == 'true')
     hx = pg.evaluate('()=>window.__world.screenOf("d1")'); pg.mouse.click(hx['x'], hx['y']); pg.wait_for_timeout(300)
     ok('집을 누르면 골라짐', st(pg)['sel'] == 'd1')
     pg.click('#selbar [data-a="skin"]'); pg.click('.artbtn >> nth=1'); pg.wait_for_timeout(800)
