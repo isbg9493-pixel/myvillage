@@ -1,0 +1,124 @@
+/* 크리스마스 우리 마을 — 화면 모양
+   기준: 애플 HIG 느낌(반투명 유리 판, 둥근 모서리, 넉넉한 누름 크기 44px 이상), 넓은 면에 진한 색을 칠하지 않는다.
+   기본은 아이패드 가로, 휴대폰 세로에서도 쓸 수 있게 아래 @media 에서 줄인다. */
+:root{
+  --ink:#1d2a3a; --sub:#5b6878; --line:rgba(29,42,58,.12);
+  --acc:#1f6f4a; --acc-ink:#fff; --warn:#b3261e;
+  --glass:rgba(255,255,255,.82); --r:16px;
+  color-scheme:light;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{font:16px/1.5 "Pretendard",-apple-system,BlinkMacSystemFont,system-ui,"Apple SD Gothic Neo",sans-serif;color:var(--ink);background:#16244a;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+.hidden{display:none!important}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block}
+#app{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
+#hud{position:fixed;inset:0;pointer-events:none}
+#hud>*{pointer-events:auto}
+
+.card{background:#fff;border-radius:22px;padding:24px;box-shadow:0 12px 40px rgba(0,0,0,.28)}
+.glass{background:var(--glass);-webkit-backdrop-filter:saturate(1.6) blur(18px);backdrop-filter:saturate(1.6) blur(18px);border:1px solid rgba(255,255,255,.6);box-shadow:0 6px 24px rgba(0,0,0,.18)}
+.gate{width:min(420px,100%);text-align:center}
+.gate.widecard{width:min(720px,100%)}
+.gate h1{font-size:26px;margin:4px 0 8px}.gate h2{font-size:22px;margin:0 0 4px}
+.logo{font-size:56px;line-height:1}
+.muted{color:var(--sub);font-size:15px;margin:6px 0}
+.err{color:var(--warn);font-weight:600;font-size:15px}
+.keyin{display:block;width:100%;margin:12px 0;padding:14px;font-weight:700;font-size:28px;font-family:inherit;letter-spacing:.3em;text-align:center;border:1.5px solid var(--line);border-radius:14px;background:#f6f8fb;color:var(--ink);-webkit-user-select:text;user-select:text}
+.keyin:focus{outline:3px solid rgba(31,111,74,.35);border-color:var(--acc)}
+.names{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;margin:14px 0;max-height:52vh;overflow:auto}
+.nm{min-height:60px;border:1.5px solid var(--line);border-radius:14px;background:#f6f8fb;font-weight:700;font-size:17px;font-family:inherit;color:var(--ink);cursor:pointer}
+.nm small{display:block;font-weight:500;font-size:12px;color:var(--sub)}
+.nm:active{background:#e6f2ec;border-color:var(--acc)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:46px;padding:10px 18px;border-radius:14px;border:1.5px solid transparent;font-weight:700;font-size:16px;font-family:inherit;cursor:pointer;text-decoration:none;color:var(--ink);background:#eef1f5}
+.btn.main{background:var(--acc);color:var(--acc-ink)}
+.btn.ghost{background:#fff;border-color:var(--line)}
+.btn.danger{background:var(--warn);color:#fff}
+.btn.sm{min-height:44px;padding:6px 14px;font-size:15px}
+.btn.wide{width:100%}
+.btn.big{min-height:56px;font-size:18px;padding:12px 26px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.btn.glassbtn{background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.btn:disabled{opacity:.5}
+.btn:active{transform:scale(.97)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row.end{justify-content:flex-end;margin-top:16px}
+.col{display:flex;flex-direction:column;gap:10px}
+
+.modal-bg{position:fixed;inset:0;z-index:50;background:rgba(10,16,34,.5);display:flex;align-items:center;justify-content:center;padding:18px}
+.modal{width:min(480px,100%);max-height:86vh;overflow:auto}
+.modal h3{margin:0 0 8px;font-size:20px}
+.askmsg{font-size:17px;font-weight:600;margin:4px 0}
+
+.toast{position:fixed;left:50%;top:calc(84px + env(safe-area-inset-top));transform:translate(-50%,12px);z-index:60;max-width:min(92vw,560px);padding:12px 18px;border-radius:14px;background:rgba(20,28,44,.92);color:#fff;font-weight:600;font-size:15px;text-align:center;opacity:0;pointer-events:none;transition:.25s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.conn{position:fixed;top:0;left:0;right:0;z-index:70;padding:8px 14px;background:#b3261e;color:#fff;font-weight:700;text-align:center;font-size:14px}
+.rulesband{position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:40;max-width:92vw;padding:10px 14px;border-radius:14px;background:#fff4d6;border:1.5px solid #e0a106;color:#3d2a00;font-size:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+
+/* 위 띠 */
+.top{position:absolute;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;display:flex;align-items:center;gap:12px;padding:8px 10px 8px 16px;border-radius:18px}
+.ttl{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 0;min-width:0}
+.seg{display:inline-flex;padding:3px;border-radius:13px;background:rgba(29,42,58,.1);gap:2px;flex:0 0 auto}
+.seg button{min-height:44px;padding:6px 16px;border:0;border-radius:10px;background:transparent;font-weight:700;font-size:15px;font-family:inherit;color:var(--sub);cursor:pointer;white-space:nowrap}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.16)}
+.seg.sm button{padding:6px 12px}
+#more{font-size:22px;padding:0 14px}
+.tvtitle{position:absolute;top:18px;left:50%;transform:translateX(-50%);padding:10px 26px;border-radius:999px;font-weight:800;font-size:clamp(20px,2.6vw,44px);white-space:nowrap}
+
+/* 아래 물건 줄 */
+.tray{position:absolute;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));border-radius:20px;padding:10px 12px 12px}
+.trayhead{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.cnt{flex:1;text-align:right;font-size:13px;color:var(--sub);white-space:nowrap}
+#artn{display:inline-block;min-width:20px;padding:0 6px;border-radius:99px;background:rgba(29,42,58,.12);font-size:12px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 4px;-webkit-overflow-scrolling:touch;scrollbar-width:none;align-items:stretch}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;width:78px;min-height:78px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:1.5px solid var(--line);border-radius:14px;background:#fff;font-weight:600;font-size:13px;font-family:inherit;color:var(--ink);cursor:pointer;position:relative;padding:4px}
+.chip .ico{font-size:30px;line-height:1.1}
+.chip:active{border-color:var(--acc);background:#e6f2ec}
+.chip.add{border-style:dashed;border-color:var(--acc);color:var(--acc)}
+.chip.art{background:#fff repeating-conic-gradient(#eef1f5 0 25%,#fff 0 50%) 0 0/16px 16px}
+.chip.art img{max-width:64px;max-height:64px;object-fit:contain;pointer-events:none}
+.chip .x{position:absolute;top:-2px;right:-2px;width:30px;height:30px;border-radius:50%;border:0;background:rgba(20,28,44,.78);color:#fff;font-size:13px;cursor:pointer}
+.tip{flex:1 1 200px;min-width:200px;margin:0;align-self:center;font-size:14px;color:var(--sub)}
+
+/* 고른 물건 단추 */
+.selbar{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(178px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:4px;padding:6px 8px;border-radius:18px;max-width:calc(100vw - 24px);overflow-x:auto}
+.selname{font-weight:800;padding:0 10px 0 6px;white-space:nowrap}
+.selbar button{flex:0 0 auto;min-width:58px;min-height:54px;font-family:inherit;border:0;border-radius:12px;background:transparent;font-size:22px;line-height:1.1;cursor:pointer;color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.selbar button small{font-weight:600;font-size:12px;font-family:inherit;color:var(--sub);white-space:nowrap}
+.selbar button:active{background:rgba(29,42,58,.1)}
+.selbar button.hl{background:#e6f2ec}.selbar button.hl small{color:var(--acc)}
+.selbar button.del small{color:var(--warn)}
+
+.artgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:10px;margin:12px 0}
+.artbtn{aspect-ratio:1;border:1.5px solid var(--line);border-radius:14px;background:#fff repeating-conic-gradient(#eef1f5 0 25%,#fff 0 50%) 0 0/16px 16px;cursor:pointer;padding:6px}
+.artbtn img{width:100%;height:100%;object-fit:contain}
+.swatches{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.sw{width:52px;height:52px;border-radius:50%;border:2px solid var(--line);cursor:pointer}
+
+/* 놀러 가기 */
+.where{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:8px 18px;border-radius:999px;font-weight:700;white-space:nowrap}
+.joy{position:absolute;left:calc(26px + env(safe-area-inset-left));bottom:calc(30px + env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;background:rgba(255,255,255,.28);border:2px solid rgba(255,255,255,.7);touch-action:none}
+.joy i{position:absolute;left:50%;top:50%;width:58px;height:58px;margin:-29px 0 0 -29px;border-radius:50%;background:rgba(255,255,255,.92);box-shadow:0 4px 14px rgba(0,0,0,.3)}
+.walkbtns{position:absolute;right:calc(16px + env(safe-area-inset-right));bottom:calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:flex-end;gap:12px;max-width:calc(100vw - 190px)}
+.walkbtns .row{justify-content:flex-end}
+
+/* 규칙 안내 문서 */
+body.doc{overflow:auto;background:#eef1f5;padding:20px;-webkit-user-select:text;user-select:text}
+.docbox{max-width:760px;margin:0 auto}.docbox h1{font-size:24px;margin:0 0 10px}.docbox h1 small{font-size:14px;color:var(--sub);font-weight:500}
+.docbox li{margin:10px 0}.docbox textarea{width:100%;height:36vh;margin-top:12px;font:12px ui-monospace,monospace;border:1px solid var(--line);border-radius:12px;padding:10px}
+.docbox code{background:#eef1f5;padding:1px 6px;border-radius:6px}
+
+/* 휴대폰(좁은 화면) */
+@media (max-width:640px){
+  .top{left:8px;right:8px;gap:6px;padding:6px 6px 6px 12px}
+  .ttl{font-size:14px}.seg button{padding:6px 10px;font-size:14px}
+  .tray{left:8px;right:8px;padding:8px}
+  .trayhead{flex-wrap:wrap;gap:6px}.cnt{display:none}
+  .trayhead .btn{margin-left:auto}
+  .chip{width:70px;min-height:70px;font-size:12px}.chip .ico{font-size:26px}
+  .selbar{bottom:calc(226px + env(safe-area-inset-bottom))}.selname{display:none}
+  .joy{width:112px;height:112px;left:14px}
+  .walkbtns{max-width:calc(100vw - 144px)}.walkbtns .btn{font-size:14px;padding:8px 12px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}

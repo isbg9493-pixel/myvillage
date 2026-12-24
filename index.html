@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16244a">
+<meta name="apple-mobile-web-app-title" content="우리 마을">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏘️</text></svg>">
+<title>크리스마스 우리 마을</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="css/app.css?v=1224a">
+<script type="importmap">{ "imports": { "three": "./vendor/three/build/three.module.min.js" } }</script>
+</head>
+<body>
+<div id="conn" class="conn hidden">인터넷 연결이 끊겼어요. 다시 이어지면 저절로 돌아와요.</div>
+<div id="stage" aria-label="3D 마을"></div>
+<div id="app"><section class="gate card"><p class="muted">마을을 불러오고 있어요…</p></section></div>
+<div id="hud" class="hidden"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<input type="file" id="file" accept="image/*" multiple class="hidden">
+<script src="js/common.js?v=1224a"></script>
+<script src="js/config.js?v=1224a"></script>
+<script type="module" src="js/fb.js?v=1224a"></script>
+<script type="module" src="js/app.js?v=1224a"></script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+"""크리스마스 우리 마을 흐름 시험: 가짜 Firebase + 진짜 화면(3D 는 소프트웨어 렌더링).  python3 tools/e2e.py → 마지막 줄 '모두 통과 ✅'"""
+import json, os, sys, threading, http.server, functools, time
+from PIL import Image, ImageDraw
+from playwright.sync_api import sync_playwright
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SH = os.path.join(ROOT, 'tools', 'shots'); os.makedirs(SH, exist_ok=True)
+# 시험 그림 두 장: 투명 배경 루돌프(동그라미) / 흰 배경 별
+a = Image.new('RGBA', (600, 700), (0, 0, 0, 0)); d = ImageDraw.Draw(a)
+d.ellipse((100, 200, 500, 650), fill=(150, 90, 40, 255)); d.ellipse((230, 380, 370, 500), fill=(230, 40, 40, 255))
+d.polygon([(150, 220), (90, 40), (210, 180)], fill=(110, 70, 30, 255)); d.polygon([(450, 220), (510, 40), (390, 180)], fill=(110, 70, 30, 255))
+a.save(os.path.join(SH, 'art1.png'))
+b = Image.new('RGB', (800, 600), (255, 255, 255)); d = ImageDraw.Draw(b)
+d.regular_polygon((400, 300, 220), 5, fill=(250, 200, 40), outline=(200, 120, 0)); d.ellipse((340, 250, 460, 370), fill=(255, 255, 255))
+b.save(os.path.join(SH, 'art2.png'))
+
+H = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT)
+H.log_message = lambda *a: None
+srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+URL = 'http://127.0.0.1:%d/' % srv.server_address[1]
+roster = {('%02d' % i): {'n': n} for i, n in enumerate(['가온', '나래', '다솜', '라온', '마루', '바다', '사랑', '아름', '자람', '차오름', '카이', '타미', '파랑', '하늘', '한결', '슬기', '보람', '이든'], 1)}
+DB = {'classes': {'1234': {'meta': {'name': '5학년 1반'}, 'roster': roster, 'claim': {'01': 'u1'},
+      'vil': {'02': {'objs': {'h': {'t': 'house', 'x': 2, 'z': -2, 'r': 45, 's': 1.2, 'c': 2}, 't': {'t': 'tree', 'x': -4, 'z': 3, 'r': 0, 's': 1.5}}}}}}}
+INIT = 'window.__DB=%s;localStorage.setItem("st_c","\\"1234\\"");localStorage.setItem("st_me_1234","\\"01\\"");localStorage.setItem("vg_tip","1");' % json.dumps(DB, ensure_ascii=False)
+FAKE = open(os.path.join(ROOT, 'tools', 'fakefb.js'), encoding='utf-8').read()
+errs, fails = [], []
+def ok(name, cond):
+    print(('  ✅ ' if cond else '  ❌ ') + name); 
+    if not cond: fails.append(name)
+
+with sync_playwright() as p:
+    br = p.chromium.launch(args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
+    def page(w, h, url, init=INIT):
+        ctx = br.new_context(viewport={'width': w, 'height': h}, has_touch=False)
+        ctx.add_init_script(init)
+        ctx.route('**/js/fb.js*', lambda r: r.fulfill(content_type='text/javascript', body=FAKE))
+        ctx.route('**/cdn.jsdelivr.net/**', lambda r: r.abort())
+        pg = ctx.new_page(); pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' and 'ERR_FAILED' not in m.text else None)
+        pg.goto(URL + url); return pg
+    rd = lambda pg, path: pg.evaluate('p=>window.__read(p)', path)
+    st = lambda pg: pg.evaluate('()=>window.__world.state()')
+
+    print('① 들어오기·기본 마을')
+    pg = page(1180, 820, 'index.html'); pg.wait_for_selector('#tray .chip'); pg.wait_for_timeout(1200)
+    objs = rd(pg, 'classes/1234/vil/01/objs'); ok('처음 들어오면 기본 물건이 저장됨', objs and objs['d1']['t'] == 'house')
+    pg.screenshot(path=SH + '/1_edit.png')
+
+    print('② 물건 놓기·옮기기·바꾸기')
+    pg.click('.chip[data-t="lamp"]'); pg.wait_for_timeout(600)
+    sel = st(pg)['sel']; o = rd(pg, 'classes/1234/vil/01/objs/' + sel); ok('가로등이 놓이고 저장됨', o and o['t'] == 'lamp')
+    ok('고른 물건 단추가 뜸', pg.is_visible('#selbar'))
+    xy = pg.evaluate('id=>window.__world.screenOf(id)', sel)
+    pg.mouse.move(xy['x'], xy['y']); pg.mouse.down(); pg.mouse.move(xy['x'] + 60, xy['y'] - 30, steps=5); pg.mouse.move(xy['x'] + 160, xy['y'] - 60, steps=8); pg.mouse.up(); pg.wait_for_timeout(600)
+    o2 = rd(pg, 'classes/1234/vil/01/objs/' + sel); ok('끌어서 옮기면 자리가 저장됨 (%s→%s)' % (o['x'], o2['x']), abs(o2['x'] - o['x']) > 0.5)
+    pg.click('#selbar [data-a="rot"]'); pg.click('#selbar [data-a="big"]'); pg.wait_for_timeout(500)
+    o3 = rd(pg, 'classes/1234/vil/01/objs/' + sel); ok('돌리기·크게', o3['r'] == 45 and o3['s'] > 1.1)
+    pg.click('#selbar [data-a="del"]'); pg.wait_for_timeout(500); ok('지우기', rd(pg, 'classes/1234/vil/01/objs/' + sel) is None)
+
+    print('③ 내 그림 올리기(두께 주기)·입히기')
+    pg.click('#tArt'); pg.set_input_files('#file', [SH + '/art1.png', SH + '/art2.png']); pg.wait_for_selector('.chip.art >> nth=1'); pg.wait_for_timeout(1200)
+    arts = rd(pg, 'classes/1234/vart/01'); ids = sorted(arts, key=lambda k: arts[k]['at'])
+    ok('그림 두 장이 저장됨(작게 줄여서: %s자, %s자)' % tuple(len(arts[i]['img']) for i in ids), len(ids) == 2 and all(len(arts[i]['img']) < 200000 for i in ids))
+    ok('투명 그림은 둘레를 잘라 냄', arts[ids[0]]['w'] < 320 and arts[ids[0]]['h'] <= 320)
+    objs = rd(pg, 'classes/1234/vil/01/objs'); ok('올린 그림이 마을에 세워짐', sum(1 for o in objs.values() if o['t'] == 'art') == 2)
+    pg.screenshot(path=SH + '/2_art.png')
+    hx = pg.evaluate('()=>window.__world.screenOf("d1")'); pg.mouse.click(hx['x'], hx['y']); pg.wait_for_timeout(300)
+    ok('집을 누르면 골라짐', st(pg)['sel'] == 'd1')
+    pg.click('#selbar [data-a="skin"]'); pg.click('.artbtn >> nth=1'); pg.wait_for_timeout(800)
+    ok('집에 그림 입히기 저장', rd(pg, 'classes/1234/vil/01/objs/d1').get('a') == ids[1] or rd(pg, 'classes/1234/vil/01/objs/d1').get('a') == ids[0])
+    pg.mouse.click(600, 200); pg.wait_for_timeout(300); pg.screenshot(path=SH + '/3_skin.png')
+
+    print('④ 집 안 꾸미기')
+    pg.click('#space'); pg.wait_for_timeout(600); ok('집 안으로', st(pg)['inRoom'])
+    pg.click('#tObj'); pg.click('.chip[data-t="frame"]'); pg.wait_for_timeout(300); pg.click('#selbar [data-a="skin"]'); pg.click('.artbtn >> nth=0'); pg.wait_for_timeout(300)
+    pg.click('.chip[data-t="wallp"]'); pg.click('.sw >> nth=5'); pg.wait_for_timeout(600)
+    objs = rd(pg, 'classes/1234/vil/01/objs'); ok('액자·벽지 저장', any(o['t'] == 'frame' and o.get('a') and o.get('sp') == 'i' for o in objs.values()) and objs['wallp']['c'] == 5)
+    pg.click('#tArt'); pg.click('.chip.art >> nth=0'); pg.wait_for_timeout(700); pg.screenshot(path=SH + '/4_room.png')
+    pg.click('#space'); pg.wait_for_timeout(300); ok('마당으로', not st(pg)['inRoom'])
+
+    print('⑤ 놀러 가기(1인칭)')
+    pg.click('#mWalk'); pg.wait_for_timeout(500); ok('걷기 방식', st(pg)['mode'] == 'walk'); z0 = st(pg)['walk']['z']
+    pg.keyboard.down('KeyW'); pg.wait_for_timeout(900); pg.keyboard.up('KeyW'); z1 = st(pg)['walk']['z']; ok('앞으로 걷기 (%.1f→%.1f)' % (z0, z1), z1 < z0 - 1)
+    pg.screenshot(path=SH + '/5_walk.png')
+    pg.click('#wFriends'); pg.click('#modal .nm[data-no="02"]'); pg.wait_for_timeout(400); pg.screenshot(path=SH + '/6_friend.png')
+    pg.keyboard.down('KeyW'); pg.wait_for_timeout(2600); pg.keyboard.up('KeyW'); pg.wait_for_timeout(300)
+    pg.screenshot(path=SH + '/6b_friend_near.png')
+    near = st(pg)['near']; ok('친구 집 앞에서 들어가기 단추 (%s)' % near, near and pg.is_visible('#wIn'))
+    if near:
+        pg.click('#wIn'); pg.wait_for_timeout(500); ok('친구 집 안', st(pg)['inRoom'] and st(pg)['roomNo'] == near['no']); pg.screenshot(path=SH + '/7_friend_room.png')
+        pg.click('#wOut'); pg.wait_for_timeout(400); ok('밖으로', not st(pg)['inRoom'])
+    pg.click('#mEdit'); pg.wait_for_timeout(300); ok('다시 꾸미기', st(pg)['mode'] == 'edit')
+    print('   그리기 횟수(꾸미기 화면):', st(pg)['calls'])
+
+    print('⑥ TV·휴대폰')
+    snap = pg.evaluate('()=>window.__read("")')
+    init2 = 'window.__DB=%s;' % json.dumps(snap, ensure_ascii=False)
+    tv = page(1600, 900, 'index.html?tv=1&c=1234', init2); tv.wait_for_selector('.tvtitle'); tv.wait_for_timeout(1500); tv.screenshot(path=SH + '/8_tv.png'); ok('TV 화면', tv.evaluate('()=>window.__world.state().mode') == 'tv')
+    ph = page(390, 780, 'index.html', init2 + 'localStorage.setItem("st_c","\\"1234\\"");localStorage.setItem("st_me_1234","\\"01\\"");localStorage.setItem("vg_tip","1");'); ph.wait_for_selector('#tray .chip'); ph.wait_for_timeout(1200)
+    ph.mouse.click(195, 330); ph.wait_for_timeout(300); ph.screenshot(path=SH + '/9_phone.png')
+    ok('휴대폰: 내 물건이 그대로(다시 열어도 남음)', sum(1 for o in ph.evaluate('()=>window.__read("classes/1234/vil/01/objs")').values() if o['t'] == 'art') >= 2)
+    ph.click('#mWalk'); ph.wait_for_timeout(500); ph.screenshot(path=SH + '/10_phone_walk.png')
+    print('⑦ 로그인 화면')
+    lg = page(1180, 820, 'index.html', 'window.__DB=%s;window.__UID="u9";' % json.dumps(DB, ensure_ascii=False)); lg.wait_for_selector('#code'); lg.fill('#code', '1234'); lg.click('#go'); lg.wait_for_selector('.nm'); lg.screenshot(path=SH + '/11_names.png')
+    lg.click('.nm[data-no="03"]'); lg.fill('#key', '2580'); lg.fill('#key2', '2580'); lg.click('#kok'); lg.wait_for_selector('#tray .chip'); ok('처음 온 학생: 비밀번호 정하고 들어옴', lg.evaluate('()=>window.__read("classes/1234/claim/03")') == 'u9')
+    br.close()
+print('오류:', errs)
+print('모두 통과 ✅' if not fails and not errs else '실패 ❌ ' + str(fails)); sys.exit(1 if fails or errs else 0)

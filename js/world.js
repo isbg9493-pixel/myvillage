@@ -1,0 +1,485 @@
+/**
+ * 3D 마을 (모듈) — three.js 로 반 전체 마을을 그리고, 꾸미기(물건 옮기기)·걷기(1인칭)·TV(빙 돌기)를 맡는다.
+ *
+ * 비유: app.js 가 '가게 주인'(로그인·저장·단추), world.js 는 '진열장'(보여 주고, 손으로 옮긴 결과만 주인에게 알려 준다).
+ * 이 파일은 Firebase 를 모른다. 바뀐 것은 opt.onChange(id, 물건|null) 로만 알린다.
+ *
+ * createWorld(host, opt) → api
+ *   opt.getArt(no, id)  → { img, w, h } | null      그림 자료(앱이 가지고 있다)
+ *   opt.onSelect(물건|null, id)                      고른 물건이 바뀜
+ *   opt.onChange(id, 물건|null)                      내 물건이 바뀜/지워짐 → 앱이 저장
+ *   opt.onNear({no, name}|null)                      걷다가 집 문 앞에 섬/떠남
+ *   opt.onWhere(no|null)                             걷다가 누구네 땅에 들어섬
+ *
+ * 좌표: 땅 한 칸(LOT) 가운데가 그 학생의 (0,0). 집 안(ROOM)은 따로 떨어진 방 하나를 돌려 쓴다.
+ */
+import * as THREE from 'three';
+import { buildPart, disposePart, COLORS, mat, G, put } from './parts.js';
+
+export const LOT = 16;      // 땅 한 칸 한 변
+export const PITCH = 21;    // 칸과 칸 사이(길 포함)
+export const ROOM = 5;      // 방 절반 크기(방은 10×10)
+
+/** 처음 들어온 학생 땅에 놓아 주는 기본 물건 */
+export const DEFAULT_OBJS = {
+  d1: { t: 'house', x: 0, z: -3.5, r: 0, s: 1 },
+  d2: { t: 'tree', x: -5, z: 2, r: 0, s: 1 },
+  d3: { t: 'fence', x: -5.5, z: 7, r: 0, s: 1 },
+  d4: { t: 'fence', x: 5.5, z: 7, r: 0, s: 1 },
+  d5: { t: 'snowman', x: 4.5, z: 2.5, r: 0, s: 1 },
+  d6: { t: 'fireplace', sp: 'i', x: 0, z: -4.3, r: 0, s: 1 },
+  d7: { t: 'rug', sp: 'i', x: 0, z: 0, r: 0, s: 1 },
+  d8: { t: 'sofa', sp: 'i', x: 0, z: 2.4, r: 180, s: 1 }
+};
+
+const rad = (d) => (d || 0) * Math.PI / 180;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+export function createWorld(host, opt) {
+  opt = opt || {};
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  host.appendChild(renderer.domElement);
+  renderer.domElement.style.touchAction = 'none';
+  const scene = new THREE.Scene();
+  const SKY = new THREE.Color('#16244a'), INDOOR = new THREE.Color('#2a1c14');
+  scene.background = SKY.clone();
+  scene.fog = new THREE.Fog(SKY.getHex(), 60, 190);
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 400);
+  camera.rotation.order = 'YXZ';
+  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x8fa3c8, 2.1));
+  const moon = new THREE.DirectionalLight(0xfff2d6, 1.6); moon.position.set(30, 60, 40); scene.add(moon);
+
+  const village = new THREE.Group(); scene.add(village);
+  const roomG = new THREE.Group(); roomG.visible = false; scene.add(roomG);
+  const roomLight = new THREE.PointLight(0xffd9a0, 60, 30); roomLight.position.set(0, 3.4, 0.5); roomG.add(roomLight);
+
+  const S = {
+    lots: {}, order: [], me: '', mode: 'tv', inRoom: false, roomNo: '',
+    sel: null, room: { meshes: {}, shell: null },
+    orbit: { yaw: 0, pitch: 0.95, dist: 26, tx: 0, ty: 0, tz: 0 },
+    walk: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0 },
+    move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
+  };
+
+  /* ───────── 그림 무늬 ───────── */
+  const texCache = {};   // 'no/id/종류' → 무늬
+  function loadInto(rec, done) { const im = new Image(); im.onload = () => done(im); im.src = rec.img; }
+  /** 투명 그림 그대로(두께 주기용) */
+  function cutTex(no, id) {
+    const rec = opt.getArt ? opt.getArt(no, id) : null; if (!rec) return null;
+    const k = no + '/' + id + '/cut';
+    if (!texCache[k]) {
+      const tex = new THREE.Texture(); tex.colorSpace = THREE.SRGBColorSpace;
+      loadInto(rec, (im) => { tex.image = im; tex.needsUpdate = true; });
+      texCache[k] = tex;
+    }
+    return { tex: texCache[k], w: rec.w || 1, h: rec.h || 1 };
+  }
+  /** 흰 바탕에 그림을 깔아 만든 무늬(입히기용). tiles = 옆으로 몇 번 되풀이(벽지) */
+  function skinTex(no, id, tiles) {
+    const rec = opt.getArt ? opt.getArt(no, id) : null; if (!rec) return null;
+    tiles = tiles || 1;
+    const k = no + '/' + id + '/skin' + tiles;
+    if (!texCache[k]) {
+      const c = document.createElement('canvas'); c.width = 256 * tiles; c.height = 256;
+      const x = c.getContext('2d'); x.fillStyle = '#fffaf0'; x.fillRect(0, 0, c.width, c.height);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      loadInto(rec, (im) => {
+        const s = Math.min(232 / im.width, 232 / im.height), w = im.width * s, h = im.height * s;
+        for (let i = 0; i < tiles; i++) x.drawImage(im, i * 256 + (256 - w) / 2, (256 - h) / 2, w, h);
+        tex.needsUpdate = true;
+      });
+      texCache[k] = tex;
+    }
+    return texCache[k];
+  }
+  function dropArtTex(no, id) {
+    Object.keys(texCache).forEach((k) => { if (k.indexOf(no + '/' + id + '/') === 0) { texCache[k].dispose(); delete texCache[k]; } });
+  }
+  const ctxOf = (no) => ({ skin: (id) => skinTex(no, id), cut: (id) => cutTex(no, id) });
+
+  /* ───────── 글자 간판 ───────── */
+  function label(text, big) {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+    const x = c.getContext('2d');
+    x.fillStyle = 'rgba(255,255,255,.94)';
+    x.beginPath(); if (x.roundRect) x.roundRect(8, 16, 496, 96, 28); else x.rect(8, 16, 496, 96); x.fill();
+    x.fillStyle = '#1d2a3a'; x.font = '700 54px "Pretendard",system-ui,-apple-system,sans-serif';
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    let t = String(text); while (x.measureText(t).width > 470 && t.length > 2) t = t.slice(0, -2) + '…';
+    x.fillText(t, 256, 66);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false }));
+    const k = big ? 2.4 : 1; sp.scale.set(5 * k, 1.25 * k, 1);
+    return sp;
+  }
+
+  /* ───────── 마을 배치(자동) ───────── */
+  let base = null;
+  function setLayout(nos, names, title) {
+    if (base) { village.remove(base); base.traverse((n) => { if (n.isMesh || n.isSprite) { if (!n.geometry.userData.shared) n.geometry.dispose(); if (!n.material.userData.shared) { if (n.material.map) n.material.map.dispose(); n.material.dispose(); } } }); }
+    Object.values(S.lots).forEach((L) => village.remove(L.g));
+    base = new THREE.Group(); village.add(base);
+    const n = nos.length + 1, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+    const plaza = Math.min(n - 1, Math.floor(rows / 2) * cols + Math.floor(cols / 2));   // 가운데 칸은 광장
+    const w = (cols - 1) * PITCH, d = (rows - 1) * PITCH;
+    S.extent = Math.max(w, d) / 2 + LOT; S.center = { x: 0, z: 0 };
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(w + 160, d + 160), mat('#d9e6f7'));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.05; base.add(ground);
+    const old = S.lots; S.lots = {}; S.order = nos.slice();
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const cx = (i % cols) * PITCH - w / 2, cz = Math.floor(i / cols) * PITCH - d / 2;
+      if (i === plaza) {                                   // 광장: 큰 트리 + 학급 이름
+        const t = buildPart({ t: 'tree' }, ctxOf('')); t.position.set(cx, 0, cz); t.scale.setScalar(3); base.add(t);
+        [[-4, 3, 0], [4, 3.5, 1], [0, 5, 3], [-3, -4, 4], [3.5, -3.5, 2]].forEach((p) => { const gf = buildPart({ t: 'gift', c: p[2] }, ctxOf('')); gf.position.set(cx + p[0], 0, cz + p[1]); gf.scale.setScalar(1.5); base.add(gf); });
+        const lb = label(title || '크리스마스 마을', true); lb.position.set(cx, 13.2, cz); base.add(lb);
+        continue;
+      }
+      const no = nos[k++];
+      put(base, G.box, mat(no === S.me ? '#fff6dc' : '#f4f9ff'), cx, 0, cz, LOT, 0.08, LOT);
+      const lb = label(names[no] || no); lb.position.set(cx - LOT / 2 + 3, 2.6, cz + LOT / 2 + 0.8); base.add(lb);
+      put(base, G.cyl, mat('#7a5230'), cx - LOT / 2 + 3, 1.0, cz + LOT / 2 + 0.8, 0.14, 2.0, 0.14);
+      const L = old[no] || { objs: null, isDefault: true, meshes: {} };
+      L.cx = cx; L.cz = cz; L.name = names[no] || no;
+      if (!L.g) L.g = new THREE.Group();
+      L.g.position.set(cx, 0.04, cz); village.add(L.g);
+      S.lots[no] = L;
+      if (!L.objs) { L.objs = DEFAULT_OBJS; L.isDefault = true; rebuildLot(no); }
+    }
+    if (S.mode === 'tv') tvCam();
+  }
+
+  /* ───────── 물건 만들기·놓기 ───────── */
+  function applyT(g, o) {
+    if (o.t === 'frame') {            // 액자는 벽에 붙는다: r 0 = 뒷벽, 90 = 왼쪽 벽, 270 = 오른쪽 벽
+      const e = ROOM - 0.1;
+      if (o.r === 90) { g.position.set(-e, 1.9, o.z); g.rotation.y = Math.PI / 2; }
+      else if (o.r === 270) { g.position.set(e, 1.9, o.z); g.rotation.y = -Math.PI / 2; }
+      else { g.position.set(o.x, 1.9, -e); g.rotation.y = 0; }
+    } else { g.position.set(o.x, 0, o.z); g.rotation.y = rad(o.r); }
+    g.scale.setScalar(o.s || 1);
+  }
+  const isFixed = (o) => o.t === 'wallp' || o.t === 'floorp';
+  function makeMesh(no, id, o) {
+    const g = buildPart(o, ctxOf(no)); g.userData.oid = id; applyT(g, o); return g;
+  }
+  function rebuildLot(no) {
+    const L = S.lots[no]; if (!L) return;
+    Object.values(L.meshes).forEach((m) => { L.g.remove(m); disposePart(m); });
+    L.meshes = {};
+    Object.keys(L.objs || {}).forEach((id) => {
+      const o = L.objs[id]; if (!o || o.sp === 'i' || isFixed(o)) return;
+      const m = makeMesh(no, id, o); L.meshes[id] = m; L.g.add(m);
+    });
+    if (S.inRoom && S.roomNo === no) rebuildRoom();
+  }
+  function setLot(no, objs) {
+    const L = S.lots[no]; if (!L) return;
+    L.isDefault = !objs; L.objs = objs || DEFAULT_OBJS;
+    if (S.sel && no === S.me && !L.objs[S.sel]) select(null);
+    rebuildLot(no);
+  }
+  function rebuildRoom() {
+    const no = S.roomNo, L = S.lots[no]; if (!L) return;
+    Object.values(S.room.meshes).forEach((m) => { roomG.remove(m); disposePart(m); });
+    S.room.meshes = {};
+    if (S.room.shell) { roomG.remove(S.room.shell); disposePart(S.room.shell); }
+    const sh = new THREE.Group(), wp = L.objs.wallp || {}, fp = L.objs.floorp || {};
+    const wallTex = wp.a ? skinTex(no, wp.a, 3) : null;
+    const wm = wallTex ? new THREE.MeshLambertMaterial({ map: wallTex }) : mat(wp.c == null ? '#f3e3c3' : COLORS[wp.c % COLORS.length]);
+    put(sh, G.box, mat(fp.c == null ? '#b98a5a' : COLORS[fp.c % COLORS.length]), 0, -0.05, 0, ROOM * 2, 0.1, ROOM * 2);
+    put(sh, G.box, wm, 0, 2, -ROOM - 0.05, ROOM * 2, 4, 0.1);
+    put(sh, G.box, wm, -ROOM - 0.05, 2, 0, ROOM * 2, 4, 0.1, Math.PI / 2);
+    put(sh, G.box, wm, ROOM + 0.05, 2, 0, ROOM * 2, 4, 0.1, Math.PI / 2);
+    S.room.shell = sh; roomG.add(sh);
+    Object.keys(L.objs).forEach((id) => {
+      const o = L.objs[id]; if (!o || o.sp !== 'i' || isFixed(o)) return;
+      const m = makeMesh(no, id, o); S.room.meshes[id] = m; roomG.add(m);
+    });
+  }
+  const meshOf = (id) => (S.inRoom ? S.room.meshes[id] : (S.lots[S.me] ? S.lots[S.me].meshes[id] : null));
+  function remesh(id) {
+    const L = S.lots[S.me], o = L.objs[id], old = meshOf(id), parent = S.inRoom ? roomG : L.g, bag = S.inRoom ? S.room.meshes : L.meshes;
+    if (old) { parent.remove(old); disposePart(old); delete bag[id]; }
+    if (o && !isFixed(o)) { const m = makeMesh(S.me, id, o); bag[id] = m; parent.add(m); }
+  }
+
+  /* ───────── 고르기 표시(노란 고리) ───────── */
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.18, 40), new THREE.MeshBasicMaterial({ color: 0xffc83d, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false }));
+  ring.rotation.x = -Math.PI / 2; ring.visible = false; ring.renderOrder = 5; scene.add(ring);
+  function placeRing() {
+    const m = S.sel ? meshOf(S.sel) : null;
+    if (!m || S.mode !== 'edit') { ring.visible = false; return; }
+    const o = S.lots[S.me].objs[S.sel], p = new THREE.Vector3(); m.getWorldPosition(p);
+    const big = { house: 3.2, igloo: 2.4, tree: 1.6, pine: 1.4, fence: 1.8, rug: 2.0, fireplace: 1.7, sofa: 1.6, bed: 1.6, board: 1.5, frame: 1.4, art: 1.3 }[o.t] || 1;
+    ring.position.set(p.x, o.t === 'frame' ? 0.9 : 0.12, p.z);
+    ring.rotation.x = o.t === 'frame' ? 0 : -Math.PI / 2; ring.rotation.y = o.t === 'frame' ? m.rotation.y : 0;
+    if (o.t === 'frame') ring.position.y = 1.9;
+    ring.scale.setScalar(big * (o.s || 1)); ring.visible = true;
+  }
+  function select(id) {
+    S.sel = id || null; placeRing();
+    if (opt.onSelect) opt.onSelect(S.sel ? S.lots[S.me].objs[S.sel] : null, S.sel);
+  }
+
+  /* ───────── 내 땅 꾸미기 동작 ───────── */
+  function mine() {     // 기본 물건을 보고 있었다면 내 것으로 복사해 둔다(처음 고칠 때)
+    const L = S.lots[S.me];
+    if (L.objs === DEFAULT_OBJS) L.objs = JSON.parse(JSON.stringify(DEFAULT_OBJS));
+    return L;
+  }
+  function changed(id) { const o = S.lots[S.me].objs[id]; if (opt.onChange) opt.onChange(id, o || null); placeRing(); }
+  const lim = () => (S.inRoom ? ROOM - 0.6 : LOT / 2 - 0.6);
+  const api = {
+    setLayout, setLot, canvas: renderer.domElement,
+    setMe(no) { S.me = no; },
+    count(sp) { const L = S.lots[S.me]; return L ? Object.values(L.objs).filter((o) => o && !isFixed(o) && (sp == null || (o.sp === 'i') === (sp === 'i'))).length : 0; },
+    add(o) {
+      const L = mine(), id = 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      o = Object.assign({ x: 0, z: S.inRoom ? 1 : 3, r: 0, s: 1 }, o);
+      // 같은 자리에 겹쳐 놓이지 않게 조금씩 비켜 놓는다
+      const k = api.count() % 6; o.x += (k - 2.5) * 0.9; o.x = clamp(o.x, -lim(), lim());
+      if (S.inRoom) o.sp = 'i';
+      L.objs[id] = o; remesh(id); select(id); changed(id);
+      return id;
+    },
+    setFixed(t, patch) {            // 벽지·바닥
+      const L = mine(); const o = Object.assign({ t, x: 0, z: 0, sp: 'i' }, patch || {});
+      L.objs[t] = o; if (S.inRoom) rebuildRoom(); if (opt.onChange) opt.onChange(t, o);
+    },
+    rotate() {
+      if (!S.sel) return; const o = mine().objs[S.sel];
+      if (o.t === 'frame') { o.r = o.r === 90 ? 270 : (o.r === 270 ? 0 : 90); o.x = 0; o.z = 0; }
+      else o.r = ((o.r || 0) + 45) % 360;
+      applyT(meshOf(S.sel), o); changed(S.sel);
+    },
+    scale(f) {
+      if (!S.sel) return; const o = mine().objs[S.sel];
+      o.s = Math.round(clamp((o.s || 1) * f, 0.4, 3) * 100) / 100;
+      applyT(meshOf(S.sel), o); changed(S.sel);
+    },
+    color() {
+      if (!S.sel) return; const o = mine().objs[S.sel];
+      o.c = ((o.c == null ? -1 : o.c) + 1) % COLORS.length; remesh(S.sel); changed(S.sel);
+    },
+    skin(artId) {
+      if (!S.sel) return; const o = mine().objs[S.sel];
+      if (artId) o.a = artId; else delete o.a;
+      remesh(S.sel); changed(S.sel);
+    },
+    remove() {
+      if (!S.sel) return; const id = S.sel, L = mine();
+      delete L.objs[id]; remesh(id); select(null); if (opt.onChange) opt.onChange(id, null);
+    },
+    /** 그림을 지울 때: 그 그림으로 만든 물건은 없애고, 입힌 곳은 벗긴다 */
+    removeArt(artId) {
+      const L = mine(); select(null);
+      Object.keys(L.objs).forEach((id) => {
+        const o = L.objs[id]; if (!o || o.a !== artId) return;
+        if (o.t === 'art') { delete L.objs[id]; if (opt.onChange) opt.onChange(id, null); }
+        else { delete o.a; if (opt.onChange) opt.onChange(id, o); }
+      });
+      dropArtTex(S.me, artId); rebuildLot(S.me);
+    },
+    select,
+    selected() { return S.sel; },
+    /** 방식 바꾸기: 'edit' 꾸미기 · 'walk' 걷기 · 'tv' 전체 보기 */
+    setMode(m) {
+      S.mode = m; select(null);
+      if (m === 'edit') { leaveRoom(true); focusLot(); }
+      if (m === 'walk') { if (!S.inRoom) api.teleport(S.me || S.order[0]); else Object.assign(S.walk, { x: 0, z: 3.6, yaw: 0, pitch: 0 }); }
+      if (m === 'tv') { leaveRoom(true); tvCam(); }
+      if (m !== 'tv') setFog(60, 190);
+    },
+    mode() { return S.mode; },
+    inRoom() { return S.inRoom; }, roomNo() { return S.roomNo; },
+    enterRoom(no) {
+      no = no || S.me; if (!S.lots[no]) return;
+      S.inRoom = true; S.roomNo = no; select(null);
+      village.visible = false; roomG.visible = true; snow.visible = false;
+      scene.background.copy(INDOOR); scene.fog.color.copy(INDOOR); scene.fog.near = 40; scene.fog.far = 90;
+      rebuildRoom();
+      if (S.mode === 'edit') { Object.assign(S.orbit, { tx: 0, ty: 1.2, tz: 0, yaw: 0, pitch: 0.62, dist: 15 }); }
+      else Object.assign(S.walk, { x: 0, z: 3.6, yaw: 0, pitch: 0 });
+    },
+    exitRoom() { leaveRoom(false); },
+    teleport(no) {
+      const L = S.lots[no]; if (!L) return;
+      if (S.inRoom) leaveRoom(true);
+      Object.assign(S.walk, { x: L.cx, z: L.cz + LOT / 2 + 3.5, yaw: 0, pitch: -0.05 });
+    },
+    setMove(x, y) { S.move.x = x; S.move.y = y; },
+    near() { return S.near; },
+    enterNear() { if (S.near) api.enterRoom(S.near.no); },
+    /* 시험·점검용 */
+    screenOf(id) {
+      const m = meshOf(id); if (!m) return null;
+      const p = new THREE.Vector3(); m.getWorldPosition(p); p.y += 0.6; p.project(camera);
+      const r = renderer.domElement.getBoundingClientRect();
+      return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
+    },
+    state() { return { mode: S.mode, inRoom: S.inRoom, roomNo: S.roomNo, sel: S.sel, walk: Object.assign({}, S.walk), near: S.near, calls: renderer.info.render.calls }; },
+    frame(dt) { step(dt == null ? 0.016 : dt); },
+    dispose() { cancelAnimationFrame(raf); ro.disconnect(); renderer.dispose(); host.removeChild(renderer.domElement); }
+  };
+
+  function setFog(a, b) { scene.fog.near = a; scene.fog.far = b; }
+  /** TV: 마을 전체가 한눈에 들어오는 거리에서 돈다(안개는 그보다 멀리) */
+  function tvCam() { const d = S.extent * 1.45 + 14; Object.assign(S.orbit, { tx: 0, ty: 0, tz: 0, pitch: 0.6, dist: d }); setFog(d * 1.2, d * 3.2); }
+  function focusLot() {
+    const L = S.lots[S.me]; if (!L) return;
+    Object.assign(S.orbit, { tx: L.cx, ty: 1, tz: L.cz, yaw: 0, pitch: 0.66, dist: 24 });
+  }
+  function leaveRoom(silent) {
+    if (!S.inRoom) return;
+    const no = S.roomNo, L = S.lots[no];
+    S.inRoom = false; S.roomNo = ''; select(null);
+    village.visible = true; roomG.visible = false; snow.visible = true;
+    scene.background.copy(SKY); scene.fog.color.copy(SKY); setFog(60, 190);
+    if (S.mode === 'edit') focusLot();
+    else if (L) {                                   // 그 집 문 앞에, 집을 등지고 선다
+      const h = houseOf(L);
+      if (h) { const fx = Math.sin(rad(h.r)), fz = Math.cos(rad(h.r)), d = 3.1 * (h.s || 1) + 1.2; Object.assign(S.walk, { x: L.cx + h.x + fx * d, z: L.cz + h.z + fz * d, yaw: Math.atan2(-fx, -fz), pitch: 0 }); }
+      else if (!silent) api.teleport(no);
+    }
+  }
+  const houseOf = (L) => { const ids = Object.keys(L.objs || {}); for (let i = 0; i < ids.length; i++) { const o = L.objs[ids[i]]; if (o && o.t === 'house' && o.sp !== 'i') return o; } return null; };
+
+  /* ───────── 눈 ───────── */
+  const SN = 500, snowPos = new Float32Array(SN * 3);
+  for (let i = 0; i < SN; i++) { snowPos[i * 3] = (Math.random() - 0.5) * 70; snowPos[i * 3 + 1] = Math.random() * 30; snowPos[i * 3 + 2] = (Math.random() - 0.5) * 70; }
+  const snowGeo = new THREE.BufferGeometry(); snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.28, transparent: true, opacity: 0.9, depthWrite: false }));
+  snow.frustumCulled = false; scene.add(snow);
+
+  /* ───────── 손가락·마우스 ───────── */
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(), hitP = new THREE.Vector3();
+  const pts = new Map(); let drag = null, start = null, pinch = 0;
+  function setRay(e) {
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+  }
+  function canEdit() { return S.mode === 'edit' && S.me && S.lots[S.me] && (!S.inRoom || S.roomNo === S.me); }
+  function pick(e) {
+    if (!canEdit()) return null;
+    setRay(e);
+    const bag = S.inRoom ? S.room.meshes : S.lots[S.me].meshes;
+    const hits = ray.intersectObjects(Object.values(bag), true);
+    for (let i = 0; i < hits.length; i++) { let n = hits[i].object; while (n && !n.userData.oid) n = n.parent; if (n) return n.userData.oid; }
+    return null;
+  }
+  /** 손가락이 가리키는 바닥(또는 벽) 위의 점 → 내 땅 기준 좌표 */
+  function pointOn(e, o) {
+    setRay(e);
+    if (o && o.t === 'frame') {
+      if (o.r === 90) plane.set(new THREE.Vector3(1, 0, 0), ROOM); else if (o.r === 270) plane.set(new THREE.Vector3(-1, 0, 0), ROOM); else plane.set(new THREE.Vector3(0, 0, 1), ROOM);
+    } else plane.set(new THREE.Vector3(0, 1, 0), 0);
+    if (!ray.ray.intersectPlane(plane, hitP)) return null;
+    const L = S.lots[S.me];
+    return S.inRoom ? { x: hitP.x, z: hitP.z } : { x: hitP.x - L.cx, z: hitP.z - L.cz };
+  }
+  const el = renderer.domElement;
+  el.addEventListener('pointerdown', (e) => {
+    try { el.setPointerCapture(e.pointerId); } catch (x) {}
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) {
+      start = { x: e.clientX, y: e.clientY, moved: false, hit: null }; drag = null;
+      const id = pick(e);
+      if (id) {
+        start.hit = id; if (S.sel !== id) select(id);
+        const o = mine().objs[id], p = pointOn(e, o);
+        if (p) drag = { id, dx: o.x - p.x, dz: o.z - p.z };
+      }
+    } else if (pts.size === 2) { drag = null; const a = Array.from(pts.values()); pinch = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); }
+  });
+  el.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 2) {
+      const a = Array.from(pts.values()), d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      if (pinch && S.mode !== 'walk') S.orbit.dist = clamp(S.orbit.dist * pinch / d, 6, S.extent * 3 + 40);
+      pinch = d; return;
+    }
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) start.moved = true;
+    if (drag) {
+      if (!start.moved) return;
+      const o = S.lots[S.me].objs[drag.id], q = pointOn(e, o); if (!q) return;
+      const m = lim();
+      o.x = Math.round(clamp(q.x + drag.dx, -m, m) * 100) / 100; o.z = Math.round(clamp(q.z + drag.dz, -m, m) * 100) / 100;
+      applyT(meshOf(drag.id), o); placeRing(); return;
+    }
+    if (S.mode === 'walk') { S.walk.yaw -= dx * 0.005; S.walk.pitch = clamp(S.walk.pitch - dy * 0.004, -1.2, 1.2); }
+    else { S.orbit.yaw -= dx * 0.006; S.orbit.pitch = clamp(S.orbit.pitch + dy * 0.005, 0.18, 1.45); S.orbit.spin = false; }
+  });
+  function up(e) {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId); pinch = 0;
+    if (drag && start && start.moved) changed(drag.id);
+    else if (start && !start.moved && !start.hit && S.mode === 'edit') select(null);
+    drag = null; if (pts.size === 0) start = null;
+  }
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', (e) => { e.preventDefault(); if (S.mode !== 'walk') S.orbit.dist = clamp(S.orbit.dist * (e.deltaY > 0 ? 1.1 : 0.9), 6, S.extent * 3 + 40); }, { passive: false });
+  const kd = (e) => { if (/INPUT|TEXTAREA/.test((e.target && e.target.tagName) || '')) return; S.keys[e.code] = e.type === 'keydown'; };
+  window.addEventListener('keydown', kd); window.addEventListener('keyup', kd);
+
+  /* ───────── 한 장면 그리기 ───────── */
+  let spinT = 0;
+  function step(dt) {
+    if (S.mode === 'walk') {
+      const W = S.walk;
+      let mx = S.move.x + (S.keys.KeyD || S.keys.ArrowRight ? 1 : 0) - (S.keys.KeyA || S.keys.ArrowLeft ? 1 : 0);
+      let my = S.move.y + (S.keys.KeyS || S.keys.ArrowDown ? 1 : 0) - (S.keys.KeyW || S.keys.ArrowUp ? 1 : 0);
+      const len = Math.hypot(mx, my); if (len > 1) { mx /= len; my /= len; }
+      const sp = (S.inRoom ? 3.2 : 7) * dt, fx = -Math.sin(W.yaw), fz = -Math.cos(W.yaw);
+      W.x += (fx * -my + -fz * mx) * sp; W.z += (fz * -my + fx * mx) * sp;
+      if (S.inRoom) { W.x = clamp(W.x, -ROOM + 0.5, ROOM - 0.5); W.z = clamp(W.z, -ROOM + 0.5, ROOM + 2); }
+      else {
+        const b = S.extent + 12; W.x = clamp(W.x, -b, b); W.z = clamp(W.z, -b, b);
+        let near = null, where = null, best = 1e9;
+        S.order.forEach((no) => {
+          const L = S.lots[no]; if (!L) return;
+          if (Math.abs(W.x - L.cx) < LOT / 2 + 1 && Math.abs(W.z - L.cz) < LOT / 2 + 1) where = no;
+          if (Math.abs(W.x - L.cx) > LOT && Math.abs(W.z - L.cz) > LOT) return;
+          Object.values(L.objs).forEach((o) => {
+            if (!o || o.t !== 'house' || o.sp === 'i') return;
+            const hx = L.cx + o.x, hz = L.cz + o.z, r = 3.1 * (o.s || 1), d = Math.hypot(W.x - hx, W.z - hz);
+            if (d < r) { const k = r / (d || 0.001); W.x = hx + (W.x - hx) * k; W.z = hz + (W.z - hz) * k; }   // 집을 뚫고 지나가지 않게
+            if (d < r + 2.6 && d < best) { best = d; near = { no, name: L.name }; }
+          });
+        });
+        if ((near && near.no) !== (S.near && S.near.no)) { S.near = near; if (opt.onNear) opt.onNear(near); }
+        if (where !== S.where) { S.where = where; if (opt.onWhere) opt.onWhere(where); }
+      }
+      if (S.inRoom && S.near) { S.near = null; }
+      camera.position.set(W.x, W.y, W.z); camera.rotation.set(W.pitch, W.yaw, 0);
+    } else {
+      const O = S.orbit;
+      if (S.mode === 'tv' && O.spin !== false) O.yaw += dt * 0.07;
+      else if (S.mode === 'tv') { spinT += dt; if (spinT > 8) { O.spin = true; spinT = 0; } }
+      const cp = Math.cos(O.pitch), sp = Math.sin(O.pitch);
+      camera.position.set(O.tx + Math.sin(O.yaw) * cp * O.dist, O.ty + sp * O.dist, O.tz + Math.cos(O.yaw) * cp * O.dist);
+      if (S.inRoom) camera.position.y = Math.max(camera.position.y, 0.6);
+      camera.lookAt(O.tx, O.ty, O.tz);
+    }
+    if (snow.visible) {
+      const a = snowGeo.attributes.position.array, cx = camera.position.x, cz = camera.position.z;
+      for (let i = 0; i < SN; i++) {
+        a[i * 3 + 1] -= dt * (2 + (i % 5) * 0.4);
+        if (a[i * 3 + 1] < 0) a[i * 3 + 1] += 30;
+      }
+      snow.position.set(cx, 0, cz); snowGeo.attributes.position.needsUpdate = true;
+    }
+    if (ring.visible) ring.material.opacity = 0.7 + 0.3 * Math.sin(performance.now() / 220);
+    renderer.render(scene, camera);
+  }
+  let raf = 0, last = performance.now(), running = !opt.manual;
+  function loop(t) { raf = requestAnimationFrame(loop); if (!running || document.hidden) { last = t; return; } const dt = Math.min(0.05, (t - last) / 1000); last = t; step(dt); }
+  function resize() { const w = host.clientWidth || 1, h = host.clientHeight || 1; renderer.setSize(w, h, false); renderer.domElement.style.width = w + 'px'; renderer.domElement.style.height = h + 'px'; camera.aspect = w / h; camera.fov = w < h ? 70 : 58; camera.updateProjectionMatrix(); }
+  const ro = new ResizeObserver(resize); ro.observe(host); resize();
+  raf = requestAnimationFrame(loop);
+  return api;
+}
