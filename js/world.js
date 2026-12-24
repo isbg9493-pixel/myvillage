@@ -162,10 +162,10 @@ export function createWorld(host, opt) {
     ornG = new THREE.Group(); village.add(ornG);
     S.orns.forEach((rec, i) => {
       // 트리 겉면을 따라 나선으로: 아래는 넓게, 위로 갈수록 좁게
-      const yl = 0.75 + 2.35 * ((i * 0.618) % 1), a = i * 2.39996, r = (1.3 * (1 - (yl - 0.5) / 3.3)) * TREE_W + 0.6;
+      const yl = 0.75 + 2.35 * ((i + 0.5) / S.orns.length), a = i * 2.39996, r = (1.3 * (1 - (yl - 0.5) / 3.3)) * TREE_W + 0.6;
       const tex = new THREE.Texture(); tex.colorSpace = THREE.SRGBColorSpace;
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
-      const H = 3.2; sp.scale.set(H * (rec.w || 1) / (rec.h || 1), H, 1);
+      const H = 4.4; sp.scale.set(H * (rec.w || 1) / (rec.h || 1), H, 1);
       sp.position.set(S.plaza.x + Math.cos(a) * r, yl * TREE_H, S.plaza.z + Math.sin(a) * r);
       loadInto(rec, (im) => { tex.image = im; tex.needsUpdate = true; sp.scale.set(H * im.width / im.height, H, 1); });
       ornG.add(sp);

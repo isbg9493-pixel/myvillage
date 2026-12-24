@@ -9,9 +9,9 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224c';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224d';
 import { CATALOG, COLORS, infoOf } from './parts.js';
-import { prepareArt } from './art.js?v=1224c';
+import { prepareArt } from './art.js?v=1224d';
 
 const MAX_OBJ = 80, MAX_ART = 12;
 const qs = (k) => new URLSearchParams(location.search).get(k);
