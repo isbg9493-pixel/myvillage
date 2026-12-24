@@ -11,7 +11,7 @@
  *
  * 교사 인정 방식(시즌트리와 같음): hosts/{내 uid} 에 비밀번호를 쓰면 규칙이 secret/pin 과 비교한다.
  */
-import { DEFAULT_OBJS } from './world.js?v=1224u';
+import { DEFAULT_OBJS } from './world.js?v=1224v';
 import { infoOf } from './parts.js';
 
 const T = { classes: {}, c: '', meta: null, roster: {}, vil: {}, vart: {}, xart: {}, artState: {}, offs: [] };
@@ -38,6 +38,8 @@ function login(msg) {
 function home() {
   T.offs.forEach((f) => f()); T.offs = [];
   const codes = Object.keys(T.classes).sort((a, b) => (T.classes[b].created || 0) - (T.classes[a].created || 0));
+  const want = (new URLSearchParams(location.search).get('c') || '').replace(/\D/g, '');   // 시즌트리 선생님 화면의 [🏘️ 우리 마을]이 학급 코드를 넘겨 준다
+  if (want && T.classes[want] && !T.picked) { T.picked = true; return openClass(want); }
   const last = store('st_c');
   if (codes.length === 1 || (last && T.classes[last] && !T.picked)) { T.picked = true; return openClass(codes.length === 1 ? codes[0] : last); }
   main().innerHTML = '<section class="card"><h1>🎓 학급 고르기</h1>' +
