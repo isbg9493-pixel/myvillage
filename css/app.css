@@ -145,3 +145,10 @@ body.teacher{padding:16px}
 .qrbox{display:flex;justify-content:center;margin:14px 0}.center{text-align:center;word-break:break-all}
 
 .chip .from{position:absolute;top:-4px;right:-2px;font-size:16px}
+
+/* 하늘 날기 ▲▼ */
+.lift{position:absolute;left:calc(176px + env(safe-area-inset-left));bottom:calc(34px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+.lift button{width:60px;height:56px;border-radius:16px;border:2px solid rgba(255,255,255,.7);background:rgba(255,255,255,.85);font-size:24px;color:var(--ink);cursor:pointer;touch-action:none}
+.lift button:active{background:#fff;transform:scale(.95)}
+.btn.glassbtn.on{background:var(--acc);color:#fff}
+@media (max-width:640px){.lift{left:138px}.lift button{width:52px;height:48px}}

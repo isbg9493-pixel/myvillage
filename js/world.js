@@ -15,6 +15,7 @@
  */
 import * as THREE from 'three';
 import { buildPart, disposePart, COLORS, mat, G, put } from './parts.js';
+import { makeChar, poseChar } from './chara.js';
 
 export const LOT = 16;      // 땅 한 칸 한 변
 export const PITCH = 21;    // 칸과 칸 사이(길 포함)
@@ -59,7 +60,7 @@ export function createWorld(host, opt) {
     lots: {}, order: [], me: '', mode: 'tv', inRoom: false, roomNo: '',
     sel: null, room: { meshes: {}, shell: null },
     orbit: { yaw: 0, pitch: 0.95, dist: 26, tx: 0, ty: 0, tz: 0 },
-    walk: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0 },
+    walk: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0, alt: 0, talt: 0, fly: false, fp: false, face: Math.PI }, lift: 0, chara: null,
     orns: [], plaza: null, move: { x: 0, y: 0 }, keys: {}, near: null, where: null, center: { x: 0, z: 0 }, extent: 40
   };
 
@@ -184,7 +185,29 @@ export function createWorld(host, opt) {
   }
   const isFixed = (o) => o.t === 'wallp' || o.t === 'floorp' || o.t === '_t';   // 벽지·바닥·선생님 도장은 놓는 물건이 아니다
   function makeMesh(no, id, o) {
-    const g = buildPart(o, ctxOf(no)); g.userData.oid = id; applyT(g, o); return g;
+    const g = buildPart(o, ctxOf(no)); g.userData.oid = id; applyT(g, o);
+    if (o.t === 'tree') hangOnTree(g, no);
+    return g;
+  }
+  /** 🎄 그 학생이 크리스마스트리 앱에서 그린 오너먼트를 자기 트리에 건다(트리마다 10개까지, 나선으로) */
+  const ornMats = {};
+  function hangOnTree(g, no) {
+    const list = opt.getOrns ? opt.getOrns(no) : []; if (!list || !list.length) return;
+    const n = Math.min(10, list.length);
+    for (let i = 0; i < n; i++) {
+      const rec = list[i], k = rec.k || rec.img.length + '_' + i;
+      if (!ornMats[k]) {
+        const tex = new THREE.Texture(); tex.colorSpace = THREE.SRGBColorSpace;
+        ornMats[k] = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false });
+        ornMats[k].userData.shared = true;
+        loadInto(rec, (im) => { tex.image = im; tex.needsUpdate = true; });
+      }
+      const sp = new THREE.Sprite(ornMats[k]);
+      const yl = 0.95 + 2.0 * ((i + 0.5) / n), a = i * 2.39996 + 0.6, r = 1.3 * (1 - (yl - 0.5) / 3.3) + 0.12, H = 0.62;
+      sp.scale.set(H * (rec.w || 1) / (rec.h || 1), H, 1); sp.position.set(Math.sin(a) * r, yl, Math.cos(a) * r);
+      sp.raycast = () => {};                           // 오너먼트는 누르기 판정에서 뺀다(트리를 눌러야 골라진다)
+      g.add(sp);
+    }
   }
   function rebuildLot(no) {
     const L = S.lots[no]; if (!L) return;
@@ -306,13 +329,13 @@ export function createWorld(host, opt) {
       });
       dropArtTex(S.me, artId); rebuildLot(S.me);
     },
-    /** 그림 자료가 늦게 왔을 때 내 땅을 다시 그린다 */
-    refresh() { const id = S.sel; rebuildLot(S.me); if (id) select(id); },
+    /** 그림 자료가 늦게 왔을 때 모든 땅을 다시 그린다(고른 물건은 그대로) */
+    refresh() { const id = S.sel; Object.keys(S.lots).forEach(rebuildLot); if (id && meshOf(id)) select(id); },
     select,
     selected() { return S.sel; },
     /** 방식 바꾸기: 'edit' 꾸미기 · 'walk' 걷기 · 'tv' 전체 보기 */
     setMode(m) {
-      S.mode = m; select(null);
+      S.mode = m; select(null); if (S.chara) S.chara.root.visible = false;
       if (m === 'edit') { leaveRoom(true); focusLot(); }
       if (m === 'walk') { if (!S.inRoom) api.teleport(S.me || S.order[0]); else Object.assign(S.walk, { x: 0, z: 3.6, yaw: 0, pitch: 0 }); }
       if (m === 'tv') { leaveRoom(true); tvCam(); }
@@ -327,7 +350,7 @@ export function createWorld(host, opt) {
       scene.background.copy(INDOOR); scene.fog.color.copy(INDOOR); scene.fog.near = 40; scene.fog.far = 90;
       rebuildRoom();
       if (S.mode === 'edit') { Object.assign(S.orbit, { tx: 0, ty: 1.2, tz: 0, yaw: 0, pitch: 0.62, dist: 15 }); }
-      else Object.assign(S.walk, { x: 0, z: 3.6, yaw: 0, pitch: 0 });
+      else Object.assign(S.walk, { x: 0, z: 3.6, yaw: 0, pitch: 0, alt: 0, talt: 0, fly: false, face: Math.PI });
     },
     exitRoom() { leaveRoom(false); },
     teleport(no) {
@@ -336,6 +359,11 @@ export function createWorld(host, opt) {
       Object.assign(S.walk, { x: L.cx, z: L.cz + LOT / 2 + 3.5, yaw: 0, pitch: -0.05 });
     },
     setMove(x, y) { S.move.x = x; S.move.y = y; },
+    /** 🕊️ 날기 켜기/끄기 (집 안에서는 안 됨) · ▲▼ 누르는 동안 setLift(1 | -1 | 0) · 🎥 1인칭/3인칭 */
+    setFly(on) { S.walk.fly = !!on && !S.inRoom; if (S.walk.fly && S.walk.talt < 12) S.walk.talt = 12; },
+    flying() { return S.walk.fly; },
+    setLift(v) { S.lift = v; },
+    setFirst(on) { S.walk.fp = !!on; }, first() { return S.walk.fp; },
     near() { return S.near; },
     enterNear() { if (S.near) api.enterRoom(S.near.no); },
     /* 시험·점검용 */
@@ -466,28 +494,52 @@ export function createWorld(host, opt) {
       let mx = S.move.x + (S.keys.KeyD || S.keys.ArrowRight ? 1 : 0) - (S.keys.KeyA || S.keys.ArrowLeft ? 1 : 0);
       let my = S.move.y + (S.keys.KeyS || S.keys.ArrowDown ? 1 : 0) - (S.keys.KeyW || S.keys.ArrowUp ? 1 : 0);
       const len = Math.hypot(mx, my); if (len > 1) { mx /= len; my /= len; }
-      const sp = (S.inRoom ? 3.2 : 7) * dt, fx = -Math.sin(W.yaw), fz = -Math.cos(W.yaw);
-      W.x += (fx * -my + -fz * mx) * sp; W.z += (fz * -my + fx * mx) * sp;
-      if (S.inRoom) { W.x = clamp(W.x, -ROOM + 0.5, ROOM - 0.5); W.z = clamp(W.z, -ROOM + 0.5, ROOM + 2); }
+      const fly = W.fly && !S.inRoom;
+      const sp = (S.inRoom ? 3.2 : fly ? 17 : 7) * dt, fx = -Math.sin(W.yaw), fz = -Math.cos(W.yaw);
+      const vx = (fx * -my + -fz * mx) * sp, vz = (fz * -my + fx * mx) * sp;
+      W.x += vx; W.z += vz;
+      const moving = Math.hypot(vx, vz) > 0.0005;
+      if (moving) {                                   // 캐릭터는 가는 쪽을 본다(부드럽게 돌기)
+        let d = Math.atan2(vx, vz) - W.face; d = Math.atan2(Math.sin(d), Math.cos(d)); W.face += d * Math.min(1, dt * 12);
+      }
+      // 🕊️ 날기: ▲▼(Space·Shift)로 높이를 바꾼다. 날기를 끄면 땅으로 내려온다
+      if (fly) { const lift = S.lift + (S.keys.Space ? 1 : 0) - (S.keys.ShiftLeft ? 1 : 0); W.talt = clamp(W.talt + lift * 16 * dt, 2, 70); } else W.talt = 0;
+      W.alt += (W.talt - W.alt) * Math.min(1, dt * 3.5); if (W.alt < 0.02) W.alt = 0;
+      if (S.inRoom) { W.x = clamp(W.x, -ROOM + 0.5, ROOM - 0.5); W.z = clamp(W.z, -ROOM + 0.5, ROOM - 0.3); }
       else {
         const b = S.extent + 12; W.x = clamp(W.x, -b, b); W.z = clamp(W.z, -b, b);
         let near = null, where = null, best = 1e9;
         S.order.forEach((no) => {
           const L = S.lots[no]; if (!L) return;
           if (Math.abs(W.x - L.cx) < LOT / 2 + 1 && Math.abs(W.z - L.cz) < LOT / 2 + 1) where = no;
+          if (W.alt > 5.5) return;                    // 지붕보다 높이 날 때는 부딪히지 않는다
           if (Math.abs(W.x - L.cx) > LOT && Math.abs(W.z - L.cz) > LOT) return;
           Object.values(L.objs).forEach((o) => {
             if (!o || o.t !== 'house' || o.sp === 'i') return;
-            const hx = L.cx + o.x, hz = L.cz + o.z, r = 3.1 * (o.s || 1), d = Math.hypot(W.x - hx, W.z - hz);
+            const hx = L.cx + o.x, hz = L.cz + o.z, r = 2.9 * (o.s || 1), d = Math.hypot(W.x - hx, W.z - hz);
             if (d < r) { const k = r / (d || 0.001); W.x = hx + (W.x - hx) * k; W.z = hz + (W.z - hz) * k; }   // 집을 뚫고 지나가지 않게
-            if (d < r + 2.6 && d < best) { best = d; near = { no, name: L.name }; }
+            if (W.alt < 1 && d < r + 2.8 && d < best) { best = d; near = { no, name: L.name }; }
           });
         });
         if ((near && near.no) !== (S.near && S.near.no)) { S.near = near; if (opt.onNear) opt.onNear(near); }
         if (where !== S.where) { S.where = where; if (opt.onWhere) opt.onWhere(where); }
       }
       if (S.inRoom && S.near) { S.near = null; }
-      camera.position.set(W.x, W.y, W.z); camera.rotation.set(W.pitch, W.yaw, 0);
+      // 🧍 내 캐릭터(와글와글 꼬마) — 3인칭일 때만 보인다
+      if (!S.chara && S.me) { S.chara = makeChar(Number(S.me), Math.max(1, S.order.length)); S.chara.root.scale.setScalar(1.15); scene.add(S.chara.root); }
+      if (S.chara) {
+        S.chara.root.visible = !W.fp;
+        S.chara.root.position.set(W.x, W.alt + 0.05, W.z); S.chara.root.rotation.y = W.face;
+        S.chara.shadow.visible = W.alt < 0.5;
+        poseChar(S.chara, W.alt > 0.6 ? (moving ? 'fly' : 'hover') : (moving ? 'run' : 'idle'), performance.now() / 1000, dt);
+      }
+      if (W.fp) { camera.position.set(W.x, W.alt + 1.6, W.z); camera.rotation.set(W.pitch, W.yaw, 0); }
+      else {                                          // 3인칭: 캐릭터 뒤 위에서 따라간다
+        const d = S.inRoom ? 3.6 : fly ? 9 : 6, el = clamp(0.3 - W.pitch, -0.15, 1.35), ce = Math.cos(el);
+        let cx = W.x + Math.sin(W.yaw) * ce * d, cy = W.alt + 1.5 + Math.sin(el) * d, cz = W.z + Math.cos(W.yaw) * ce * d;
+        if (S.inRoom) { cx = clamp(cx, -ROOM + 0.25, ROOM - 0.25); cz = clamp(cz, -ROOM + 0.25, ROOM + 2.6); cy = Math.min(cy, 3.8); }
+        camera.position.set(cx, Math.max(0.4, cy), cz); camera.lookAt(W.x, W.alt + 1.35, W.z);
+      }
     } else {
       const O = S.orbit;
       if (S.mode === 'tv' && O.spin !== false) O.yaw += dt * 0.07;

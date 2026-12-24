@@ -9,9 +9,9 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224d';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224f';
 import { CATALOG, COLORS, infoOf } from './parts.js';
-import { prepareArt } from './art.js?v=1224d';
+import { prepareArt } from './art.js?v=1224f';
 
 const MAX_OBJ = 80, MAX_ART = 12;
 const qs = (k) => new URLSearchParams(location.search).get(k);
@@ -113,13 +113,12 @@ async function loadXmas() {
   const ids = Object.keys(x || {}).filter((k) => x[k] && x[k].img && !x[k].hid && (x[k].t === 'orn' || x[k].t === 'gift'));
   await Promise.all(ids.map((k) => new Promise((res) => {
     const im = new Image();
-    im.onload = () => { S.xart[k] = { img: x[k].img, w: im.width, h: im.height, at: Number(x[k].at) || 0, no: x[k].no, x: 1 }; res(); };
+    im.onload = () => { S.xart[k] = { img: x[k].img, w: im.width, h: im.height, at: Number(x[k].at) || 0, no: x[k].no, x: 1, k: k, t: x[k].t }; res(); };
     im.onerror = res; im.src = x[k].img;
   })));
   if (!S.world) return;
   S.world.setOrnaments(Object.keys(S.xart).sort().map((k) => S.xart[k]));
-  nos().forEach((no) => { if (no !== S.me && S.lotJson[no] && S.lotJson[no].indexOf('"a":"x') > 0) S.world.setLot(no, JSON.parse(S.lotJson[no])); });   // 트리 그림을 쓴 친구 땅 다시 그리기
-  if (S.me && S.seeded) S.world.refresh();
+  S.world.refresh();   // 트리 그림을 쓴 땅·집 트리 오너먼트를 다시 그린다
   if ($('tray')) renderTray();
 }
 function usedArt(objs) { return Object.values(objs || {}).map((o) => o && o.a).filter(Boolean); }
@@ -137,6 +136,7 @@ async function enter() {
   document.body.classList.add('in');
   const W = S.world = createWorld($('stage'), {
     getArt, onChange: saveObj, onSelect: renderSel,
+    getOrns: (no) => Object.keys(S.xart).sort().map((k) => S.xart[k]).filter((r) => r.no === no && r.t === 'orn'),
     onNear: () => renderWalk(), onWhere: (no) => { const el = $('where'); if (el) el.textContent = no ? '📍 ' + S.roster[no].n + '의 마을' : '📍 마을 길'; }
   });
   window.__world = W;
@@ -212,11 +212,11 @@ function renderHud() {
     '<div class="seg" role="tablist"><button id="mEdit" class="' + (edit ? 'on' : '') + (S.locked ? ' locked' : '') + '">' + (S.locked ? '🔒' : '🛠') + ' 꾸미기</button><button id="mWalk" class="' + (edit ? '' : 'on') + '">🚶 놀러 가기</button></div>' +
     '<button class="btn sm ghost" id="more" aria-label="더 보기">⋯</button></header>' +
     (edit ? '<div id="selbar" class="selbar glass hidden"></div><div id="tray" class="tray glass"></div>'
-      : '<div id="where" class="where glass">📍 마을 길</div><div id="joy" class="joy" aria-label="움직이기"><i></i></div><div id="walkbtns" class="walkbtns"></div>');
+      : '<div id="where" class="where glass">📍 마을 길</div><div id="joy" class="joy" aria-label="움직이기"><i></i></div><div id="lift" class="lift hidden"><button id="liftU" aria-label="위로">▲</button><button id="liftD" aria-label="아래로">▼</button></div><div id="walkbtns" class="walkbtns"></div>');
   $('mEdit').onclick = () => { if (S.locked) return toast('🔒 지금은 구경하는 시간이에요.'); W.setMode('edit'); renderHud(); };
   $('mWalk').onclick = () => { W.setMode('walk'); renderHud(); toast('왼쪽 동그라미로 걷고, 화면을 끌어서 둘러봐요.', 4000); };
   $('more').onclick = moreMenu;
-  if (edit) { renderTray(); renderSel(null); } else { joystick(); renderWalk(); }
+  if (edit) { renderTray(); renderSel(null); } else { joystick(); liftButtons(); renderWalk(); }
 }
 
 function moreMenu() {
@@ -345,7 +345,12 @@ function renderWalk() {
   el.innerHTML =
     (room ? '<button class="btn main big" id="wOut">🚪 밖으로 나가기</button>'
       : (near ? '<button class="btn main big" id="wIn">🚪 ' + esc(near.name) + '네 집 들어가기</button>' : '')) +
+    '<div class="row">' + (room ? '' : '<button class="btn glassbtn' + (W.flying() ? ' on' : '') + '" id="wFly">' + (W.flying() ? '🚶 내려오기' : '🕊️ 하늘 날기') + '</button>') +
+    '<button class="btn glassbtn" id="wView">🎥 ' + (W.first() ? '내 모습 보기' : '내 눈으로 보기') + '</button></div>' +
     '<div class="row"><button class="btn glassbtn" id="wFriends">🏘️ 친구 마을 가기</button><button class="btn glassbtn" id="wHome">🏡 내 마을로</button></div>';
+  const lift = $('lift'); if (lift) lift.classList.toggle('hidden', !W.flying() || room);
+  if ($('wFly')) $('wFly').onclick = () => { W.setFly(!W.flying()); renderWalk(); if (W.flying()) toast('▲▼ 로 높이를 바꿔요. 큰 트리 꼭대기까지 올라가 보세요!', 4000); };
+  $('wView').onclick = () => { W.setFirst(!W.first()); renderWalk(); };
   if ($('wIn')) $('wIn').onclick = () => { W.enterNear(); renderWalk(); const w = $('where'); if (w) w.textContent = '🏠 ' + S.roster[W.roomNo()].n + '네 집 안'; };
   if ($('wOut')) $('wOut').onclick = () => { W.exitRoom(); renderWalk(); };
   $('wHome').onclick = () => { W.teleport(S.me); renderWalk(); };
@@ -353,6 +358,14 @@ function renderWalk() {
     modal('<h3>🏘️ 누구네 마을에 갈까요?</h3><div class="names">' + nos().map((no) => '<button class="nm" data-no="' + no + '"><small>' + Number(no) + '</small>' + esc(S.roster[no].n) + '</button>').join('') + '</div><div class="row end"><button class="btn ghost" data-close>닫기</button></div>');
     document.querySelectorAll('#modal .nm').forEach((b) => { b.onclick = () => { closeModal(); W.teleport(b.dataset.no); renderWalk(); }; });
   };
+}
+/** ▲▼: 누르고 있는 동안 올라가고 내려간다 */
+function liftButtons() {
+  [['liftU', 1], ['liftD', -1]].forEach(([id, v]) => {
+    const b = $(id), W = S.world;
+    b.addEventListener('pointerdown', (e) => { try { b.setPointerCapture(e.pointerId); } catch (x) {} W.setLift(v); e.preventDefault(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => b.addEventListener(n, () => W.setLift(0)));
+  });
 }
 function joystick() {
   const j = $('joy'), k = j.firstElementChild, W = S.world; let pid = null;

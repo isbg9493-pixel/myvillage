@@ -91,6 +91,12 @@ with sync_playwright() as p:
     if near:
         pg.click('#wIn'); pg.wait_for_timeout(500); ok('친구 집 안', st(pg)['inRoom'] and st(pg)['roomNo'] == near['no']); pg.screenshot(path=SH + '/7_friend_room.png')
         pg.click('#wOut'); pg.wait_for_timeout(400); ok('밖으로', not st(pg)['inRoom'])
+    print('⑤-2 3인칭 캐릭터·하늘 날기')
+    pg.click('#wHome'); pg.wait_for_timeout(300); pg.screenshot(path=SH + '/5b_third.png')
+    pg.click('#wFly'); ok('날기 켜면 ▲▼ 가 보임', pg.is_visible('#liftU')); pg.keyboard.down('KeyW'); pg.keyboard.down('Space'); pg.wait_for_timeout(1500); pg.keyboard.up('Space'); pg.wait_for_timeout(600)
+    alt = st(pg)['walk']['alt']; ok('하늘로 올라감 (높이 %.1f)' % alt, alt > 10); pg.screenshot(path=SH + '/5c_fly.png'); pg.keyboard.up('KeyW')
+    pg.click('#wView'); pg.wait_for_timeout(300); ok('내 눈으로 보기(1인칭)', st(pg)['walk']['fp']); pg.click('#wView')
+    pg.click('#wFly'); pg.wait_for_timeout(2500); ok('내려오기 (높이 %.2f)' % st(pg)['walk']['alt'], st(pg)['walk']['alt'] < 0.3)
     pg.click('#mEdit'); pg.wait_for_timeout(300); ok('다시 꾸미기', st(pg)['mode'] == 'edit')
     print('   그리기 횟수(꾸미기 화면):', st(pg)['calls'])
 
