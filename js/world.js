@@ -453,11 +453,14 @@ export function createWorld(host, opt) {
     if (S.mode === 'edit') focusLot();
     else if (L) {                                   // 그 집 문 앞에, 집을 등지고 선다
       const h = houseOf(L);
-      if (h) { const fx = Math.sin(rad(h.r)), fz = Math.cos(rad(h.r)), d = 3.1 * (h.s || 1) + 1.2, q = toWorld(L, h.x + fx * d, h.z + fz * d), wa = rad(h.r) + L.rot; Object.assign(S.walk, { x: q.x, z: q.z, yaw: wa, pitch: 0, face: wa }); S.where = undefined; }   // 카메라는 집 바깥쪽에서 집을 보고(집 안에 박히지 않게), 캐릭터는 문을 나서는 방향. where 를 비워 '어디에 있는지' 표시를 다시 알린다
+      if (h) { const fx = Math.sin(rad(h.r)), fz = Math.cos(rad(h.r)), d = homeR(h) + 1.5, q = toWorld(L, h.x + fx * d, h.z + fz * d), wa = rad(h.r) + L.rot; Object.assign(S.walk, { x: q.x, z: q.z, yaw: wa, pitch: 0, face: wa }); S.where = undefined; }   // 카메라는 집 바깥쪽에서 집을 보고(집 안에 박히지 않게), 캐릭터는 문을 나서는 방향. where 를 비워 '어디에 있는지' 표시를 다시 알린다
       else if (!silent) api.teleport(no);
     }
   }
-  const houseOf = (L) => { const ids = Object.keys(L.objs || {}); for (let i = 0; i < ids.length; i++) { const o = L.objs[ids[i]]; if (o && o.t === 'house' && o.sp !== 'i') return o; } return null; };
+  const houseOf = (L) => { const ids = Object.keys(L.objs || {}); for (let i = 0; i < ids.length; i++) { const o = L.objs[ids[i]]; if (o && isHome(o)) return o; } return null; };
+  /** 들어갈 수 있는 집: 집 또는 이글루(마당에 놓인 것) · 몸으로 막는 반지름 */
+  function isHome(o) { return (o.t === 'house' || o.t === 'igloo') && o.sp !== 'i'; }
+  const homeR = (o) => (o.t === 'igloo' ? 2.0 : 2.9) * (o.s || 1);
 
   /* ───────── 눈 ───────── */
   const SN = 500, snowPos = new Float32Array(SN * 3);
@@ -600,12 +603,16 @@ export function createWorld(host, opt) {
           const lp = toLocal(L, W.x, W.z);
           if (Math.abs(lp.x) < LOT / 2 + 1 && Math.abs(lp.z) < LOT / 2 + 1) where = no;
           if (W.alt > 5.5) return;                    // 지붕보다 높이 날 때는 부딪히지 않는다
+          let hasHome = false;
           Object.values(L.objs).forEach((o) => {
-            if (!o || o.t !== 'house' || o.sp === 'i') return;
-            const hw = toWorld(L, o.x, o.z), hx = hw.x, hz = hw.z, r = 2.9 * (o.s || 1), d = Math.hypot(W.x - hx, W.z - hz);
+            if (!o || !isHome(o)) return;
+            hasHome = true;
+            const hw = toWorld(L, o.x, o.z), hx = hw.x, hz = hw.z, r = homeR(o), d = Math.hypot(W.x - hx, W.z - hz);
             if (d < r) { const k = r / (d || 0.001); W.x = hx + (W.x - hx) * k; W.z = hz + (W.z - hz) * k; }   // 집을 뚫고 지나가지 않게
             if (W.alt < 1 && d < r + 2.8 && d < best) { best = d; near = { no, name: L.name }; }
           });
+          // 집도 이글루도 없는 땅: 그 땅 안에 서 있으면 들어갈 수 있다(집 안은 누구에게나 있으니까)
+          if (!hasHome && where === no && W.alt < 1 && best > 900) { best = 900; near = { no, name: L.name }; }
         });
         if ((near && near.no) !== (S.near && S.near.no)) { S.near = near; if (opt.onNear) opt.onNear(near); }
         if (where !== S.where) { S.where = where; if (opt.onWhere) opt.onWhere(where); }

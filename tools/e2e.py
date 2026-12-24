@@ -19,7 +19,7 @@ srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H); threading.Thread(tar
 URL = 'http://127.0.0.1:%d/' % srv.server_address[1]
 roster = {('%02d' % i): {'n': n} for i, n in enumerate(['가온', '나래', '다솜', '라온', '마루', '바다', '사랑', '아름', '자람', '차오름', '카이', '타미', '파랑', '하늘', '한결', '슬기', '보람', '이든'], 1)}
 DB = {'classes': {'1234': {'meta': {'name': '5학년 1반'}, 'roster': roster, 'claim': {'01': 'u1'},
-      'vil': {'02': {'objs': {'h': {'t': 'house', 'x': 2, 'z': -2, 'r': 45, 's': 1.2, 'c': 2}, 't': {'t': 'tree', 'x': -4, 'z': 3, 'r': 0, 's': 1.5}}}}}}}
+      'vil': {'02': {'objs': {'h': {'t': 'igloo', 'x': 2, 'z': -2, 'r': 45, 's': 1.2}, 't': {'t': 'tree', 'x': -4, 'z': 3, 'r': 0, 's': 1.5}}}}}}}
 import base64
 ORN = 'data:image/png;base64,' + base64.b64encode(open(os.path.join(SH, 'art1.png'), 'rb').read()).decode()
 small = Image.open(os.path.join(SH, 'art1.png')).resize((120, 140)); small.save(os.path.join(SH, 'orn.png')); ORN = 'data:image/png;base64,' + base64.b64encode(open(os.path.join(SH, 'orn.png'), 'rb').read()).decode()
@@ -87,7 +87,7 @@ with sync_playwright() as p:
     pg.click('#wFriends'); pg.click('#modal .nm[data-no="02"]'); pg.wait_for_timeout(400); pg.screenshot(path=SH + '/6_friend.png')
     pg.keyboard.down('KeyW'); pg.wait_for_timeout(2600); pg.keyboard.up('KeyW'); pg.wait_for_timeout(300)
     pg.screenshot(path=SH + '/6b_friend_near.png')
-    near = st(pg)['near']; ok('친구 집 앞에서 들어가기 단추 (%s)' % near, near and pg.is_visible('#wIn'))
+    near = st(pg)['near']; ok('친구 이글루 앞에서 들어가기 단추 (%s)' % near, near and pg.is_visible('#wIn'))
     if near:
         pg.click('#wIn'); pg.wait_for_timeout(500); ok('친구 집 안', st(pg)['inRoom'] and st(pg)['roomNo'] == near['no']); pg.screenshot(path=SH + '/7_friend_room.png')
         pg.click('#wOut'); pg.wait_for_timeout(400); ok('밖으로', not st(pg)['inRoom'])
