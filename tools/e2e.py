@@ -89,7 +89,9 @@ with sync_playwright() as p:
     pg.keyboard.down('KeyW'); pg.wait_for_timeout(900); pg.keyboard.up('KeyW'); w1 = st(pg)['walk']; mv = ((w1['x'] - w0['x']) ** 2 + (w1['z'] - w0['z']) ** 2) ** .5; ok('앞으로 걷기 (%.1f 움직임, 땅 높이 %.1f)' % (mv, w1['gy']), mv > 1 and w1['gy'] > 0.3)
     pg.screenshot(path=SH + '/5_walk.png')
     pg.click('#wFriends'); pg.click('#modal .nm[data-no="02"]'); pg.wait_for_timeout(400); pg.screenshot(path=SH + '/6_friend.png')
-    pg.keyboard.down('KeyW'); pg.wait_for_timeout(2600); pg.keyboard.up('KeyW'); pg.wait_for_timeout(300)
+    for _ in range(14):   # 시험 기기가 느리면 걷는 거리가 짧다 → 문 앞에 닿을 때까지 조금씩
+        if st(pg)['near']: break
+        pg.keyboard.down('KeyW'); pg.wait_for_timeout(500); pg.keyboard.up('KeyW'); pg.wait_for_timeout(150)
     pg.screenshot(path=SH + '/6b_friend_near.png')
     near = st(pg)['near']; ok('친구 이글루 앞에서 들어가기 단추 (%s)' % near, near and pg.is_visible('#wIn'))
     if near:
@@ -103,7 +105,10 @@ with sync_playwright() as p:
     ok('친구 캐릭터 1명', pg.evaluate('()=>window.__world.peerCount()') == 1); pg.screenshot(path=SH + '/5a_peer.png')
     pg.evaluate('()=>window.FB.remove("classes/1234/vil/03/objs/_p")'); pg.wait_for_timeout(400); ok('친구가 떠나면 사라짐', pg.evaluate('()=>window.__world.peerCount()') == 0)
     print('⑤-1b 친구 마을에 선물·편지 놓기')
-    pg.click('#wFriends'); pg.click('#modal .nm[data-no="02"]'); pg.wait_for_timeout(300); pg.keyboard.down('KeyW'); pg.wait_for_timeout(700); pg.keyboard.up('KeyW'); pg.wait_for_timeout(300)
+    pg.click('#wFriends'); pg.click('#modal .nm[data-no="02"]'); pg.wait_for_timeout(300); pg.wait_for_timeout(100)
+    for _ in range(12):
+        if pg.locator('#wGift').count(): break
+        pg.keyboard.down('KeyW'); pg.wait_for_timeout(350); pg.keyboard.up('KeyW'); pg.wait_for_timeout(200)
     ok('친구 땅에 서면 [선물·편지 놓기]', pg.is_visible('#wGift'))
     pg.click('#wGift'); pg.fill('#gmsg', '바보야'); pg.click('#gok'); ok('나쁜 말은 막음', pg.is_visible('#gerr'))
     pg.fill('#gmsg', '메리 크리스마스!'); pg.click('#gok'); pg.wait_for_timeout(700)
@@ -143,6 +148,26 @@ with sync_playwright() as p:
     pg.evaluate('p=>window.FB.remove(p)', G); pg.evaluate('()=>window.FB.remove("classes/1234/vil/03/objs/_p")'); pg.wait_for_timeout(600); ok('끝나면 가림막·띠가 사라짐', pg.locator('#gbox').count() == 0 and st(pg)['prop'] == '')
     print('⑤-2 3인칭 캐릭터·하늘 날기')
     pg.click('#wHome'); pg.wait_for_timeout(300); pg.screenshot(path=SH + '/5b_third.png')
+    print('⑤-3 물건에 부딪힘')
+    def walk(key, n):
+        for _ in range(n): pg.keyboard.down(key); pg.wait_for_timeout(450); pg.keyboard.up(key); pg.wait_for_timeout(80)
+        return st(pg)['loc']
+    lc = st(pg)['loc']
+    for _ in range(12):   # 땅 앞 길에서 땅 안으로 한 걸음(울타리 앞쪽까지만)
+        if lc: break
+        pg.keyboard.down('KeyW'); pg.wait_for_timeout(150); pg.keyboard.up('KeyW'); pg.wait_for_timeout(80); lc = st(pg)['loc']
+    for _ in range(20):
+        if lc['x'] < -5.2: break
+        lc = walk('KeyA', 1)
+    gap = 9
+    for _ in range(14):   # 울타리(동그라미 셋: x=-6.7·-5.5·-4.3, z=7, 반지름 0.4 + 몸 0.35)로 걸어 들어가며 가장 가까웠던 거리를 잰다
+        lc = walk('KeyW', 1)
+        if lc: gap = min(gap, min(((lc['x'] - cx) ** 2 + (lc['z'] - 7) ** 2) ** .5 for cx in (-6.7, -5.5, -4.3)))
+    ok('울타리를 뚫고 가지 못함 (가장 가까웠던 거리 %.2f ≥ 0.75, 옆으로 돌아가는 것은 됨)' % gap, 0.7 <= gap < 3)
+    pg.click('#wHome'); pg.wait_for_timeout(300)
+    for _ in range(26): lc = walk('KeyW', 1)
+    ok('집을 뚫고 가지 못함 (x=%.1f z=%.1f, 집 z=-3.5 반지름 2.9)' % (lc['x'], lc['z']), ((lc['x']) ** 2 + (lc['z'] + 3.5) ** 2) ** .5 > 2.8)
+    pg.click('#wHome'); pg.wait_for_timeout(300)
     pg.click('#wFly'); ok('날기 켜면 ▲▼ 가 보임', pg.is_visible('#liftU')); pg.keyboard.down('KeyW'); pg.keyboard.down('Space'); pg.wait_for_timeout(1500); pg.keyboard.up('Space'); pg.wait_for_timeout(600)
     alt = st(pg)['walk']['alt']; ok('하늘로 올라감 (높이 %.1f)' % alt, alt > 10); pg.screenshot(path=SH + '/5c_fly.png'); pg.keyboard.up('KeyW')
     pg.click('#wView'); pg.wait_for_timeout(300); ok('내 눈으로 보기(1인칭)', st(pg)['walk']['fp']); pg.click('#wView')

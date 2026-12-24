@@ -220,6 +220,41 @@ export function createWorld(host, opt) {
     });
   }
 
+  /* ───────── 부딪힘(물건을 뚫고 지나가지 못하게) ─────────
+     물건마다 바닥에 동그라미 몇 개를 깐다고 생각한다: [옆, 앞뒤, 반지름] (물건 기준, 크기 1일 때). 긴 물건(울타리·소파)은 동그라미를 나란히.
+     집·이글루는 따로(isHome — 들어가기 판정과 함께). 러그·액자·벽지처럼 밟거나 벽에 붙는 것은 없음. */
+  const COL = {
+    tree: [[0, 0, 1.0]], pine: [[0, 0, 0.9]], fence: [[-1.2, 0, 0.4], [0, 0, 0.4], [1.2, 0, 0.4]], snowman: [[0, 0, 0.65]], lamp: [[0, 0, 0.3]],
+    gift: [[0, 0, 0.6]], board: [[-0.7, 0, 0.5], [0.7, 0, 0.5]], bench: [[-0.55, 0, 0.5], [0.55, 0, 0.5]], mailbox: [[0, 0, 0.4]], fire: [[0, 0, 0.55]], letter: [[0, 0, 0.4]],
+    fireplace: [[-0.7, 0, 0.7], [0.7, 0, 0.7]], sofa: [[-0.6, 0, 0.6], [0.6, 0, 0.6]], bed: [[0, -0.6, 0.8], [0, 0.6, 0.8]], table: [[0, 0, 0.85]], shelf: [[-0.45, 0, 0.45], [0.45, 0, 0.45]], slamp: [[0, 0, 0.3]]
+  };
+  const BODY = 0.35;   // 캐릭터 몸 반지름
+  function addCols(out, o, t, artNo) {
+    let list = COL[t];
+    if (t === 'art') {                                  // 세운 그림: 너비만큼 동그라미를 나란히
+      const rec = o.a && opt.getArt ? opt.getArt(artNo, o.a) : null, wd = 2.2 * (rec ? (rec.w || 1) / (rec.h || 1) : 0.6), n = Math.max(1, Math.round(wd / 0.7));
+      list = []; for (let i = 0; i < n; i++) list.push([n === 1 ? 0 : -wd / 2 + 0.35 + (wd - 0.7) * i / (n - 1), 0, 0.4]);
+    }
+    if (!list) return;
+    const s = o.s || 1, c = Math.cos(rad(o.r)), sn = Math.sin(rad(o.r));
+    list.forEach((k) => out.push({ x: o.x + (k[0] * c + k[1] * sn) * s, z: o.z + (-k[0] * sn + k[1] * c) * s, r: k[2] * s }));
+  }
+  /** 그 땅의 부딪힘 동그라미 { out: 마당, in: 집 안 } — 한 번 만들어 두고, 땅이 바뀌면(L.cols = null) 다시 */
+  function colsOf(no) {
+    const L = S.lots[no]; if (!L) return { out: [], in: [] };
+    if (L.cols) return L.cols;
+    const C = { out: [], in: [] };
+    Object.values(L.objs || {}).forEach((o) => { if (o && !isFixed(o) && !isHome(o)) addCols(o.sp === 'i' ? C.in : C.out, o, o.t, no); });
+    (L.gifts || []).forEach((g) => addCols(g.o.sp === 'i' ? C.in : C.out, g.o, g.o.k === 'art' && g.o.a ? 'art' : g.o.k === 'letter' ? 'letter' : 'gift', g.from));
+    return (L.cols = C);
+  }
+  /** 동그라미들에서 밀어내기. p = {x, z} 를 직접 고치고, 밀렸으면 true */
+  function pushOut(p, cols) {
+    let hit = false;
+    for (let i = 0; i < cols.length; i++) { const c = cols[i], dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), R = c.r + BODY; if (d < R) { const k = R / (d || 0.001); p.x = c.x + (dx || 0.001) * k; p.z = c.z + dz * k; hit = true; } }
+    return hit;
+  }
+
   /* ───────── 물건 만들기·놓기 ───────── */
   function applyT(g, o) {
     if (o.t === 'frame') {            // 액자는 벽에 붙는다: r 0 = 뒷벽, 90 = 왼쪽 벽, 270 = 오른쪽 벽
@@ -258,6 +293,7 @@ export function createWorld(host, opt) {
   }
   function rebuildLot(no) {
     const L = S.lots[no]; if (!L) return;
+    L.cols = null;
     Object.values(L.meshes).forEach((m) => { L.g.remove(m); disposePart(m); });
     L.meshes = {};
     Object.keys(L.objs || {}).forEach((id) => {
@@ -280,6 +316,7 @@ export function createWorld(host, opt) {
   function dropGift(m) { m.traverse((n) => { if (n.isSprite && n.material.map && !n.material.userData.shared) { n.material.map.dispose(); n.material.dispose(); } }); disposePart(m); }
   function buildGifts(no) {
     const L = S.lots[no]; if (!L) return;
+    L.cols = null;
     (L.gm || []).forEach((m) => { L.g.remove(m); dropGift(m); }); L.gm = [];
     (L.gifts || []).forEach((g) => { if (g.o.sp === 'i') return; const m = giftMesh(g); L.gm.push(m); L.g.add(m); });
   }
@@ -401,7 +438,8 @@ export function createWorld(host, opt) {
     selected() { return S.sel; },
     /** 방식 바꾸기: 'edit' 꾸미기 · 'walk' 걷기 · 'tv' 전체 보기 */
     setMode(m) {
-      S.mode = m; select(null); if (S.chara) S.chara.root.visible = false; if (S.propM) S.propM.visible = false;
+      S.mode = m; select(null); if (S.lots[S.me]) S.lots[S.me].cols = null;   // 꾸미면서 옮긴 물건 자리를 부딪힘에 반영
+      if (S.chara) S.chara.root.visible = false; if (S.propM) S.propM.visible = false;
       if (m === 'edit') { leaveRoom(true); focusLot(); }
       if (m === 'walk') { if (!S.inRoom) api.teleport(S.me || S.order[0]); else Object.assign(S.walk, { x: 0, z: 3.6, yaw: 0, pitch: 0 }); }
       if (m === 'tv') { leaveRoom(true); tvCam(); }
@@ -488,7 +526,7 @@ export function createWorld(host, opt) {
       const r = renderer.domElement.getBoundingClientRect();
       return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
     },
-    state() { return { mode: S.mode, inRoom: S.inRoom, roomNo: S.roomNo, sel: S.sel, walk: Object.assign({}, S.walk), near: S.near, prop: S.propT, freeze: S.freeze, spec: S.spec ? Object.assign({}, S.spec) : null, calls: renderer.info.render.calls }; },
+    state() { return { mode: S.mode, inRoom: S.inRoom, roomNo: S.roomNo, sel: S.sel, walk: Object.assign({}, S.walk), near: S.near, loc: S.where && S.lots[S.where] ? toLocal(S.lots[S.where], S.walk.x, S.walk.z) : null, prop: S.propT, freeze: S.freeze, spec: S.spec ? Object.assign({}, S.spec) : null, calls: renderer.info.render.calls }; },
     frame(dt) { step(dt == null ? 0.016 : dt); },
     dispose() { cancelAnimationFrame(raf); ro.disconnect(); renderer.dispose(); host.removeChild(renderer.domElement); }
   };
@@ -666,15 +704,17 @@ export function createWorld(host, opt) {
       // 🕊️ 날기: ▲▼(Space·Shift)로 높이를 바꾼다. 날기를 끄면 땅으로 내려온다
       if (fly) { const lift = S.lift + (S.keys.Space ? 1 : 0) - (S.keys.ShiftLeft ? 1 : 0); W.talt = clamp(W.talt + lift * 16 * dt, 2, 75); } else W.talt = 0;
       W.alt += (W.talt - W.alt) * Math.min(1, dt * 3.5); if (W.alt < 0.02) W.alt = 0;
-      if (S.inRoom) { W.x = clamp(W.x, -ROOM + 0.5, ROOM - 0.5); W.z = clamp(W.z, -ROOM + 0.5, ROOM - 0.3); }
+      if (S.inRoom) { pushOut(W, colsOf(S.roomNo).in); W.x = clamp(W.x, -ROOM + 0.5, ROOM - 0.5); W.z = clamp(W.z, -ROOM + 0.5, ROOM - 0.3); }
       else {
         const b = S.R0 + 22, D = Math.hypot(W.x, W.z); if (D > b) { W.x *= b / D; W.z *= b / D; }   // 둘레 산 중턱까지만
         let near = null, where = null, best = 1e9;
+        if (W.alt < 7) pushOut(W, [{ x: S.plaza ? S.plaza.x : 0, z: S.plaza ? S.plaza.z : 0, r: 3.2 }]);   // 큰 트리 줄기
         S.order.forEach((no) => {
           const L = S.lots[no]; if (!L) return;
           if (Math.abs(W.x - L.cx) > LOT * 1.6 || Math.abs(W.z - L.cz) > LOT * 1.6) return;
           const lp = toLocal(L, W.x, W.z);
           if (Math.abs(lp.x) < LOT / 2 + 1 && Math.abs(lp.z) < LOT / 2 + 1) where = no;
+          if (W.alt < 2 && Math.abs(lp.x) < LOT / 2 + 3 && Math.abs(lp.z) < LOT / 2 + 3 && pushOut(lp, colsOf(no).out)) { const q = toWorld(L, lp.x, lp.z); W.x = q.x; W.z = q.z; }   // 물건에 부딪힘(낮게 있을 때)
           if (W.alt > 5.5) return;                    // 지붕보다 높이 날 때는 부딪히지 않는다
           let hasHome = false;
           Object.values(L.objs).forEach((o) => {
