@@ -11,10 +11,10 @@
  *
  * 교사 인정 방식(시즌트리와 같음): hosts/{내 uid} 에 비밀번호를 쓰면 규칙이 secret/pin 과 비교한다.
  */
-import { DEFAULT_OBJS } from './world.js?v=1224i';
+import { DEFAULT_OBJS } from './world.js?v=1224j';
 import { infoOf } from './parts.js';
 
-const T = { classes: {}, c: '', meta: null, roster: {}, vil: {}, vart: {}, offs: [] };
+const T = { classes: {}, c: '', meta: null, roster: {}, vil: {}, vart: {}, xart: {}, artState: {}, offs: [] };
 let FB = null;
 const main = () => $('main');
 const P = () => 'classes/' + T.c + '/';
@@ -52,7 +52,19 @@ async function openClass(c) {
   T.roster = (await FB.get(P() + 'roster')) || {};
   T.offs.push(FB.on(P() + 'meta', (m) => { T.meta = m || {}; render(); }));
   T.offs.push(FB.on(P() + 'vil', (v) => { T.vil = v || {}; T.rulesOk = true; render(); }, () => { T.rulesOk = false; render(); }));
-  T.offs.push(FB.on(P() + 'vart', (v) => { T.vart = v || {}; render(); }, () => {}));
+  // 그림은 학생마다 따로 듣는다: 반 전체를 한 덩어리로 받으면(수십 MB) 다 올 때까지 아무도 안 보이고, 한 명이 막히면 모두 안 보인다
+  T.artState = {};
+  nos().forEach((no) => {
+    T.artState[no] = 'load';
+    T.offs.push(FB.on(P() + 'vart/' + no, (v) => { T.vart[no] = v || {}; T.artState[no] = 'ok'; render(); }, () => { T.artState[no] = 'err'; render(); }));
+  });
+  // 🎄 크리스마스트리 앱에서 그린 그림(학생 화면 [내 그림]에 저절로 들어오는 것) — 여기서 올린 그림과 따로 보여 준다
+  T.xart = {};
+  T.offs.push(FB.on(P() + 'xitems', (x) => {
+    T.xart = {};
+    Object.keys(x || {}).forEach((k) => { const it = x[k]; if (it && it.img && !it.hid && (it.t === 'orn' || it.t === 'gift')) (T.xart[it.no] = T.xart[it.no] || []).push(it.img); });
+    render();
+  }, () => {}));
 }
 
 const nos = () => Object.keys(T.roster).filter((n) => /^\d{2}$/.test(n) && n !== '00').sort();
@@ -91,8 +103,10 @@ function card(no) {
   const kinds = {}; ids.forEach((id) => { const i = infoOf(objs[id].t); kinds[i.ico] = (kinds[i.ico] || 0) + 1; });
   return '<article class="card tcard' + (objs ? '' : ' off') + '"><h3><small>' + Number(no) + '</small> ' + esc(T.roster[no].n) +
     (objs ? '<span class="pill ok">꾸미는 중</span>' : '<span class="pill">아직 안 들어옴</span>') + '</h3>' +
-    (objs ? '<p class="muted">마당 ' + out + '개 · 집 안 ' + inn + '개 · 그림 ' + aids.length + '장</p><p class="kinds">' + Object.keys(kinds).map((k) => k + '<small>' + kinds[k] + '</small>').join(' ') + '</p>' : '') +
+    (objs ? '<p class="muted">마당 ' + out + '개 · 집 안 ' + inn + '개 · 올린 그림 ' + aids.length + '장</p><p class="kinds">' + Object.keys(kinds).map((k) => k + '<small>' + kinds[k] + '</small>').join(' ') + '</p>' : '') +
+    (T.artState[no] === 'load' ? '<p class="muted">그림을 불러오는 중…</p>' : T.artState[no] === 'err' ? '<p class="err">그림을 불러오지 못했어요. 새로 고침 해 주세요.</p>' : '') +
     (aids.length ? '<div class="tarts">' + aids.map((id) => '<div class="chip art"><img alt="' + esc(T.roster[no].n) + ' 그림" src="' + arts[id].img + '"><button class="x" data-no="' + no + '" data-del="' + id + '" aria-label="그림 지우기">✕</button></div>').join('') + '</div>' : '') +
+    ((T.xart[no] || []).length ? '<p class="muted xs">🎄 트리 앱에서 가져온 그림 ' + T.xart[no].length + '장 (여기서는 못 지워요)</p><div class="tarts">' + T.xart[no].map((src) => '<div class="chip art sm"><img alt="트리 그림" src="' + src + '"></div>').join('') + '</div>' : '') +
     (objs ? '<button class="btn sm ghost" data-reset="' + no + '">🧹 처음으로 되돌리기</button>' : '') + '</article>';
 }
 

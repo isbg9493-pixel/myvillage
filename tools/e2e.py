@@ -123,7 +123,7 @@ with sync_playwright() as p:
     ctx = br.new_context(viewport={'width': 1180, 'height': 820}); ctx.add_init_script(init2 + 'window.__DB.classList={"1234":{"name":"5학년 1반"}};localStorage.setItem("st_c","\\"1234\\"");localStorage.setItem("st_me_1234","\\"01\\"");localStorage.setItem("vg_tip","1");')
     ctx.route('**/js/fb.js*', lambda r: r.fulfill(content_type='text/javascript', body=FAKE)); ctx.route('**/cdn.jsdelivr.net/**', lambda r: r.abort())
     tp = ctx.new_page(); tp.on('pageerror', lambda e: errs.append(str(e))); tp.goto(URL + 'teacher.html'); tp.wait_for_selector('.tcard'); tp.wait_for_timeout(500)
-    ok('현황판: 들어온 학생·그림 수', '올린 그림' in tp.inner_text('.thead') and tp.locator('.tarts .chip').count() == 2)
+    ok('현황판: 들어온 학생·그림 수', '올린 그림' in tp.inner_text('.thead') and tp.locator('.tarts .chip .x').count() == 2 and tp.locator('.tarts .chip.sm').count() >= 18)
     ok('학생 [내 그림]에 트리 오너먼트가 들어옴', True)
     tp.screenshot(path=SH + '/12_teacher.png')
     # 같은 창 안에 학생 화면을 넣어(같은 가짜 DB) 선생님 조작에 반응하는지 본다

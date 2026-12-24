@@ -20,7 +20,7 @@ import { makeChar, poseChar } from './chara.js';
 export const LOT = 16;      // 땅 한 칸 한 변
 export const PITCH = 21;    // 칸과 칸 사이(길 포함)
 export const ROOM = 5;      // 방 절반 크기(방은 10×10)
-const TREE_W = 9.5, TREE_H = 13;   // 광장 큰 트리(기본 트리의 가로 9.5배·세로 13배 ≈ 높이 48, 밑동 지름 약 23 — 원뿔 각을 넉넉하게)
+const TREE_W = 15.7, TREE_H = 13;   // 광장 큰 트리: 높이 약 48, 꼭짓점 각(중심각) 약 50도 → 밑동 반지름 = 높이 40 × tan25° ≈ 18.8 = 1.2 × 15.7
 
 /** 처음 들어온 학생 땅에 놓아 주는 기본 물건 */
 export const DEFAULT_OBJS = {
@@ -129,7 +129,7 @@ export function createWorld(host, opt) {
   function hAt(x, z) {
     const D = Math.hypot(x, z);
     let sw = 0, sh = 0, flat = null;
-    const dp = Math.max(0, D - 14); if (dp < 0.01) return 0; sw += 1 / (dp * dp * dp);
+    const dp = Math.max(0, D - 22); if (dp < 0.01) return 0; sw += 1 / (dp * dp * dp);
     for (let i = 0; i < S.order.length; i++) {
       const L = S.lots[S.order[i]]; if (!L) continue;
       const p = toLocal(L, x, z), d = Math.hypot(Math.max(0, Math.abs(p.x) - LOT / 2), Math.max(0, Math.abs(p.z) - LOT / 2));
@@ -149,9 +149,10 @@ export function createWorld(host, opt) {
     base = new THREE.Group(); village.add(base);
     // ── 자리 정하기: 큰 트리를 둘러싼 고리. 바깥 고리일수록 높다(분지). 번호마다 늘 같은 자리(씨앗 = 번호)
     const N = nos.length, spots = [];
-    let k = 0, ringNo = 0, outer = 30;
+    let k = 0, ringNo = 0, outer = 38;
     while (k < N) {
-      const r = 30 + ringNo * 24, cap = Math.max(5, Math.floor(2 * Math.PI * r / 23)), cnt = Math.min(cap, N - k);
+      const r = 38 + ringNo * 24;   // 첫 고리는 큰 트리(반지름 약 19) 바깥
+      const cap = Math.max(5, Math.floor(2 * Math.PI * r / 23)), cnt = Math.min(cap, N - k);
       for (let j = 0; j < cnt; j++, k++) {
         const R = seeded(Number(nos[k]) * 131 + 7);
         const a = (j + 0.5 * (ringNo % 2)) / cnt * Math.PI * 2 + (R() - 0.5) * 0.9 / cnt, rr = r + (R() - 0.5) * 6;
@@ -194,7 +195,7 @@ export function createWorld(host, opt) {
     {
       const cx = 0, cz = 0;
       const t = buildPart({ t: 'tree' }, ctxOf('')); t.position.set(cx, 0, cz); t.scale.set(TREE_W, TREE_H, TREE_W); base.add(t);   // 🗼 마을 어디서나 보이는 큰 트리
-      [[-4, 3, 0], [4, 3.5, 1], [0, 5, 3], [-3, -4, 4], [3.5, -3.5, 2]].forEach((p) => { const gf = buildPart({ t: 'gift', c: p[2] }, ctxOf('')); gf.position.set(cx + p[0] * 2.6, 0, cz + p[1] * 2.6); gf.scale.setScalar(2); base.add(gf); });
+      [[-4, 3, 0], [4, 3.5, 1], [0, 5, 3], [-3, -4, 4], [3.5, -3.5, 2]].forEach((p) => { const gf = buildPart({ t: 'gift', c: p[2] }, ctxOf('')); gf.position.set(cx + p[0] * 4, 0, cz + p[1] * 4); gf.scale.setScalar(2); base.add(gf); });
       const lb = label(title || '크리스마스 마을', true); lb.position.set(cx, TREE_H * 3.75 + 5, cz); base.add(lb);
     }
     if (S.mode === 'tv') tvCam();

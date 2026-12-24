@@ -152,3 +152,5 @@ body.teacher{padding:16px}
 .lift button:active{background:#fff;transform:scale(.95)}
 .btn.glassbtn.on{background:var(--acc);color:#fff}
 @media (max-width:640px){.lift{left:138px}.lift button{width:52px;height:48px}}
+
+.muted.xs{font-size:13px;margin-top:8px}.tarts .chip.sm{width:46px;min-height:46px}.tarts .chip.art.sm img{max-width:38px;max-height:38px}
