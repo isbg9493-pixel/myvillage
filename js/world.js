@@ -621,7 +621,8 @@ export function createWorld(host, opt) {
       const gT = S.inRoom ? 0 : hAt(W.x, W.z); W.gy += (gT - W.gy) * Math.min(1, dt * 10);   // 발밑 땅 높이
       const Y = W.gy + W.alt;
       // 🧍 내 캐릭터(와글와글 꼬마) — 3인칭일 때만 보인다
-      if (!S.chara && S.me) { S.chara = makeChar(Number(S.me), Math.max(1, S.order.length)); S.chara.root.scale.setScalar(1.15); scene.add(S.chara.root); }
+      if (!S.chara) { S.chara = makeChar(Number(S.me) || S.order.length + 1, Math.max(1, S.order.length + 1));   // TV(로그인 없음)는 손님 캐릭터
+        S.chara.root.scale.setScalar(1.15); scene.add(S.chara.root); }
       if (S.chara) {
         S.chara.root.visible = !W.fp;
         S.chara.root.position.set(W.x, Y + 0.05, W.z); S.chara.root.rotation.y = W.face;

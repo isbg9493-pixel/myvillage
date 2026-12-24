@@ -9,9 +9,9 @@
  *   classes/{코드}/vart/{번호}/{id}       그림 { img(투명 PNG data:), w, h, at }
  * 이 기기에 기억: st_c(학급 코드)·st_me_{코드}(내 번호) — 시즌트리와 같은 키라서 이미 들어온 기기는 바로 들어온다.
  */
-import { createWorld, DEFAULT_OBJS } from './world.js?v=1224k';
+import { createWorld, DEFAULT_OBJS } from './world.js?v=1224m';
 import { CATALOG, COLORS, infoOf } from './parts.js';
-import { prepareArt } from './art.js?v=1224k';
+import { prepareArt } from './art.js?v=1224m';
 
 const MAX_OBJ = 80, MAX_ART = 12;
 const qs = (k) => new URLSearchParams(location.search).get(k);
@@ -145,7 +145,7 @@ async function enter() {
   if (S.me) { try { S.art[S.me] = (await FB.get(P() + 'vart/' + S.me)) || {}; } catch (e) { S.art[S.me] = {}; } S.artAt[S.me] = Date.now(); }
   S.offs.push(FB.on(P() + 'vil', onVillage, (e) => { needRules(); }));
   loadXmas();
-  if (TV) { W.setMode('tv'); hud().innerHTML = '<div class="tvtitle glass">🏘️ ' + esc(S.meta.name || '') + ' 크리스마스 마을</div>'; return; }
+  if (TV) { W.setMode('tv'); renderHud(); return; }
   S.locked = S.meta.vlock === true;
   W.setMode(S.locked ? 'walk' : 'edit'); renderHud();
   startPresence();
@@ -230,6 +230,15 @@ function saveObj(id, o) {
 /* ───────── 3. 화면 단추들 ───────── */
 function renderHud() {
   const W = S.world, edit = W.mode() === 'edit';
+  if (TV) {   // 📺 TV: 전체 보기(마을이 천천히 돎) ↔ 돌아다니며 보기(손님 캐릭터로 걷기·날기·집 구경)
+    const walk = W.mode() === 'walk';
+    hud().innerHTML = '<div class="tvtitle glass' + (walk ? ' small' : '') + '">🏘️ ' + esc(S.meta.name || '') + ' 크리스마스 마을</div>' +
+      '<button class="btn glassbtn tvbtn" id="tvToggle">' + (walk ? '📺 전체 보기' : '🚶 돌아다니며 보기') + '</button>' +
+      (walk ? '<div id="where" class="where glass">📍 마을 길</div><div id="joy" class="joy" aria-label="움직이기"><i></i></div><div id="lift" class="lift hidden"><button id="liftU" aria-label="위로">▲</button><button id="liftD" aria-label="아래로">▼</button></div><div id="walkbtns" class="walkbtns"></div>' : '');
+    $('tvToggle').onclick = () => { W.setMode(walk ? 'tv' : 'walk'); renderHud(); if (!walk) toast('왼쪽 동그라미(또는 W A S D)로 걷고, 화면을 끌어서 둘러봐요. 날 때는 Space · Shift.', 6000); };
+    if (walk) { joystick(); liftButtons(); renderWalk(); }
+    return;
+  }
   hud().innerHTML =
     '<header class="top glass"><div class="ttl">🏘️ <b>' + esc(S.roster[S.me].n) + '</b>의 마을</div>' +
     '<div class="seg" role="tablist"><button id="mEdit" class="' + (edit ? 'on' : '') + (S.locked ? ' locked' : '') + '">' + (S.locked ? '🔒' : '🛠') + ' 꾸미기</button><button id="mWalk" class="' + (edit ? '' : 'on') + '">🚶 놀러 가기</button></div>' +
@@ -370,13 +379,13 @@ function renderWalk() {
       : (near ? '<button class="btn main big" id="wIn">🚪 ' + esc(near.name) + '네 집 들어가기</button>' : '')) +
     '<div class="row">' + (room ? '' : '<button class="btn glassbtn' + (W.flying() ? ' on' : '') + '" id="wFly">' + (W.flying() ? '🚶 내려오기' : '🕊️ 하늘 날기') + '</button>') +
     '<button class="btn glassbtn" id="wView">🎥 ' + (W.first() ? '내 모습 보기' : '내 눈으로 보기') + '</button></div>' +
-    '<div class="row"><button class="btn glassbtn" id="wFriends">🏘️ 친구 마을 가기</button><button class="btn glassbtn" id="wHome">🏡 내 마을로</button></div>';
+    '<div class="row"><button class="btn glassbtn" id="wFriends">🏘️ ' + (S.me ? '친구 마을 가기' : '마을 골라 가기') + '</button>' + (S.me ? '<button class="btn glassbtn" id="wHome">🏡 내 마을로</button>' : '') + '</div>';
   const lift = $('lift'); if (lift) lift.classList.toggle('hidden', !W.flying() || room);
   if ($('wFly')) $('wFly').onclick = () => { W.setFly(!W.flying()); renderWalk(); if (W.flying()) toast('▲▼ 로 높이를 바꿔요. 큰 트리 꼭대기까지 올라가 보세요!', 4000); };
   $('wView').onclick = () => { W.setFirst(!W.first()); renderWalk(); };
   if ($('wIn')) $('wIn').onclick = () => { W.enterNear(); renderWalk(); const w = $('where'); if (w) w.textContent = '🏠 ' + S.roster[W.roomNo()].n + '네 집 안'; };
   if ($('wOut')) $('wOut').onclick = () => { W.exitRoom(); renderWalk(); };
-  $('wHome').onclick = () => { W.teleport(S.me); renderWalk(); };
+  if ($('wHome')) $('wHome').onclick = () => { W.teleport(S.me); renderWalk(); };
   $('wFriends').onclick = () => {
     modal('<h3>🏘️ 누구네 마을에 갈까요?</h3><div class="names">' + nos().map((no) => '<button class="nm" data-no="' + no + '"><small>' + Number(no) + '</small>' + esc(S.roster[no].n) + '</button>').join('') + '</div><div class="row end"><button class="btn ghost" data-close>닫기</button></div>');
     document.querySelectorAll('#modal .nm').forEach((b) => { b.onclick = () => { closeModal(); W.teleport(b.dataset.no); renderWalk(); }; });
